@@ -13,6 +13,7 @@ interface Props {
     | 'time'
     | 'datetime-local'
     | 'search'
+    | 'password'
     | 'number'
     | 'textarea'
     | 'select'
@@ -111,7 +112,7 @@ const common = {
     <input
       {...common}
       type={type}
-      value={type === 'file' ? undefined : value}
+      value={type === 'file' || type === 'password' ? undefined : value}
       inputmode={inputmode}
       maxlength={maxlength}
       accept={accept}

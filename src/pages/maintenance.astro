@@ -1,0 +1,87 @@
+---
+// Shown instead of every public page while maintenance mode is on (see the
+// middleware). The password lets this browser use the site as normal.
+import BaseLayout from '../layouts/BaseLayout.astro';
+import ErrorSummary from '../components/ErrorSummary.astro';
+import Field from '../components/Field.astro';
+import { env } from '../lib/env';
+import {
+  MAINTENANCE_COOKIE,
+  PASS_DAYS,
+  checkPasswordAttempt,
+  maintenanceState,
+  passCookieValue,
+  safeReturnPath,
+} from '../lib/maintenance';
+import { verifyPassword } from '../lib/security/password';
+import { LIMITS, allow, clientIp } from '../lib/security/ratelimit';
+
+const state = await maintenanceState();
+if (!state.on) return Astro.redirect('/', 303);
+const hash = state.hash!;
+
+const errors: Record<string, string> = {};
+const general: string[] = [];
+let next = safeReturnPath(Astro.url.searchParams.get('next'));
+const notSent = Astro.url.searchParams.get('sent') === '1';
+
+if (Astro.request.method === 'POST') {
+  const form = await Astro.request.formData();
+  next = safeReturnPath(String(form.get('next') ?? ''));
+  const outcome = await checkPasswordAttempt(
+    String(form.get('password') ?? ''),
+    hash,
+    () => allow(LIMITS.maintenancePasswordPerIp, clientIp(Astro.request, Astro.clientAddress)),
+    verifyPassword,
+  );
+  if (outcome === 'ok') {
+    Astro.cookies.set(MAINTENANCE_COOKIE, passCookieValue(hash), {
+      path: '/',
+      httpOnly: true,
+      sameSite: 'lax',
+      secure: env().APP_ENV === 'production',
+      maxAge: PASS_DAYS * 86_400,
+    });
+    return new Response(null, { status: 303, headers: { Location: next, 'Cache-Control': 'no-store' } });
+  }
+  if (outcome === 'blank') errors.password = 'Enter the password';
+  else if (outcome === 'wrong') errors.password = 'Enter the correct password';
+  else if (outcome === 'busy') general.push('Too many tries from this connection. Wait an hour and try again.');
+  else general.push('Something went wrong checking the password. Try again in a few minutes.');
+}
+
+Astro.response.status = 503;
+Astro.response.headers.set('Retry-After', '3600');
+Astro.response.headers.set('Cache-Control', 'no-store');
+---
+
+<BaseLayout
+  hasErrors={Object.keys(errors).length > 0 || general.length > 0}
+  title="calenda11y is down for maintenance"
+  crumbLabel="Down for maintenance"
+  noindex
+>
+  <div class="page-head">
+    <h1>calenda11y is down for maintenance</h1>
+    <p class="lede">We're making some changes, and will be back soon.</p>
+  </div>
+  {notSent && Object.keys(errors).length === 0 && general.length === 0 && (
+    <div class="notice" role="status">
+      <p>Your answers weren't sent, because the site is down for maintenance. Try again when it's back.</p>
+    </div>
+  )}
+  <ErrorSummary errors={errors} general={general} />
+  <form method="post" action="/maintenance" class="flow" novalidate>
+    <input type="hidden" name="next" value={next} />
+    <Field
+      name="password"
+      label="Password"
+      type="password"
+      error={errors.password}
+      required
+      autocomplete="current-password"
+      hint="If you're helping with the changes, enter the password to use the site."
+    />
+    <button type="submit">Continue</button>
+  </form>
+</BaseLayout>

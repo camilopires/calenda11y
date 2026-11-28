@@ -7,7 +7,7 @@ interface Props {
   title: string;
   admin: Admin;
   breadcrumbs?: Crumb[];
-  current: 'queue' | 'reports' | 'emails' | 'sources' | 'jobs' | 'sponsors' | 'subscribers' | 'none';
+  current: 'queue' | 'reports' | 'emails' | 'sources' | 'jobs' | 'sponsors' | 'subscribers' | 'settings' | 'none';
   /** The admin home page: its breadcrumb is just Home / Admin. */
   isRoot?: boolean;
   /** The page is showing form errors (see BaseLayout). */
@@ -24,6 +24,7 @@ const nav = [
   { key: 'emails', href: '/admin/email-outbox', label: 'Emails' },
   { key: 'subscribers', href: '/admin/subscribers', label: 'Subscribers' },
   { key: 'sponsors', href: '/admin/sponsors', label: 'Sponsors' },
+  { key: 'settings', href: '/admin/settings', label: 'Settings' },
 ] as const;
 ---
 

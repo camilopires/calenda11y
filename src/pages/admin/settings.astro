@@ -1,0 +1,124 @@
+---
+// Site settings. For now, maintenance mode and its password.
+import AdminLayout from '../../layouts/AdminLayout.astro';
+import ChoiceGroup from '../../components/ChoiceGroup.astro';
+import ErrorSummary from '../../components/ErrorSummary.astro';
+import Field from '../../components/Field.astro';
+import { requireAdmin } from '../../lib/admin/auth';
+import { readSiteSettings, saveSiteSettings, type SettingsChanges } from '../../lib/admin/settings';
+import { hashPassword } from '../../lib/security/password';
+
+// No keepDraft: a draft would store the password as plain text.
+const guard = await requireAdmin(Astro);
+if (!guard.ok) return guard.response;
+
+const MIN_PASSWORD = 8;
+const SAVED: Record<string, string> = {
+  on: 'Maintenance mode is on.',
+  off: 'Maintenance mode is off.',
+  password: 'Password saved.',
+};
+const errors: Record<string, string> = {};
+const general: string[] = [];
+const message = SAVED[Astro.url.searchParams.get('saved') ?? ''] ?? '';
+const settings = await readSiteSettings();
+
+if (guard.form && typeof settings === 'object') {
+  const action = String(guard.form.get('action') ?? '');
+  let change: { changes: SettingsChanges; saved: string } | null = null;
+  if (action === 'maintenance') {
+    const on = String(guard.form.get('maintenance') ?? '');
+    if (on !== 'on' && on !== 'off') errors.maintenance = 'Choose whether maintenance mode is on or off';
+    else if (on === 'on' && !settings.hasPassword) errors.maintenance = 'Set a maintenance password first';
+    else change = { changes: { maintenance: on === 'on' }, saved: on };
+  } else if (action === 'password') {
+    const password = String(guard.form.get('password') ?? '');
+    if (password.length < MIN_PASSWORD) errors.password = `Enter a password of at least ${MIN_PASSWORD} characters`;
+    else if (password.length > 200) errors.password = 'Enter a password of 200 characters or fewer';
+    else change = { changes: { maintenance_password_hash: await hashPassword(password) }, saved: 'password' };
+  }
+  if (change) {
+    const result = await saveSiteSettings(change.changes, guard.admin.userId);
+    // Redirect after saving, so reloading the page can't save it again
+    // (a second password save would sign everyone out once more).
+    if (result === 'saved') return Astro.redirect(`/admin/settings?saved=${change.saved}`, 303);
+    general.push(
+      result === 'missing'
+        ? 'The site settings are missing from the database, so nothing was saved.'
+        : "That wasn't saved, because the database didn't answer. Try again in a few minutes.",
+    );
+  }
+}
+---
+
+<AdminLayout
+  hasErrors={Object.keys(errors).length > 0 || general.length > 0}
+  title="Settings"
+  admin={guard.admin}
+  current="settings"
+>
+  <div class="page-head">
+    <h1>Settings</h1>
+  </div>
+  {message && (
+    <div class="notice notice--success" role="status" tabindex="-1" data-focus-on-load>
+      <p>{message}</p>
+    </div>
+  )}
+  <ErrorSummary errors={errors} general={general} targets={{ maintenance: 'f-maintenance' }} />
+  {settings === 'missing' ? (
+    <div class="notice notice--error">
+      <p>The site settings are missing from the database. Run the database migrations, then reload this page.</p>
+    </div>
+  ) : settings === 'error' ? (
+    <div class="notice notice--error">
+      <p>The settings couldn't be loaded, because the database didn't answer. Reload the page to try again.</p>
+    </div>
+  ) : (
+    <>
+      <section aria-labelledby="maintenance-heading" class="flow">
+        <h2 id="maintenance-heading">Maintenance mode</h2>
+        <p>
+          While it's on, visitors see a "down for maintenance" page unless they enter the maintenance password. Admin,
+          feeds, emailed links and sponsor pages keep working.
+        </p>
+        <p>
+          <strong>Maintenance mode is currently {settings.maintenance ? 'on' : 'off'}.</strong>{' '}
+          {settings.hasPassword ? 'A password is set.' : 'No password is set yet.'}
+        </p>
+        <form method="post" class="flow">
+          <input type="hidden" name="action" value="maintenance" />
+          <ChoiceGroup
+            name="maintenance"
+            legend="Maintenance mode"
+            type="radio"
+            required
+            value={settings.maintenance ? 'on' : 'off'}
+            error={errors.maintenance}
+            options={[
+              { value: 'on', label: 'On' },
+              { value: 'off', label: 'Off' },
+            ]}
+          />
+          <button type="submit">Save maintenance mode</button>
+        </form>
+      </section>
+      <section aria-labelledby="password-heading" class="flow">
+        <h2 id="password-heading">Maintenance password</h2>
+        <form method="post" class="flow" novalidate>
+          <input type="hidden" name="action" value="password" />
+          <Field
+            name="password"
+            label="New maintenance password"
+            type="password"
+            error={errors.password}
+            required
+            autocomplete="new-password"
+            hint={`At least ${MIN_PASSWORD} characters. Changing it means everyone has to enter the new one.`}
+          />
+          <button type="submit">Save password</button>
+        </form>
+      </section>
+    </>
+  )}
+</AdminLayout>

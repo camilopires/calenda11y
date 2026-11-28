@@ -1,6 +1,14 @@
 import { defineMiddleware } from 'astro:middleware';
 import { DISPLAY_COOKIE, parseDisplay } from './lib/display.ts';
 import { env } from './lib/env.ts';
+import {
+  MAINTENANCE_COOKIE,
+  maintenanceState,
+  passCookieValid,
+  passCookieValue,
+  PASS_DAYS,
+  skipsMaintenance,
+} from './lib/maintenance.ts';
 import { checkCsrf } from './lib/security/csrf.ts';
 import { securityHeaders, withHeaderOnlyCsp } from './lib/security/headers.ts';
 
@@ -20,7 +28,31 @@ export const onRequest = defineMiddleware(async (context, next) => {
 
   context.locals.display = parseDisplay(context.cookies.get(DISPLAY_COOKIE)?.value);
 
-  let response = await next();
+  let response: Response | undefined;
+  if (!skipsMaintenance(context.url.pathname)) {
+    const maintenance = await maintenanceState();
+    if (maintenance.on) {
+      const pass = context.cookies.get(MAINTENANCE_COOKIE)?.value;
+      if (passCookieValid(pass, maintenance.hash!)) {
+        // Renewed on every visit, so it never runs out mid-form.
+        context.cookies.set(MAINTENANCE_COOKIE, passCookieValue(maintenance.hash!), {
+          path: '/',
+          httpOnly: true,
+          sameSite: 'lax',
+          secure: config.APP_ENV === 'production',
+          maxAge: PASS_DAYS * 86_400,
+        });
+      } else {
+        // Always shown with a GET, so a form sent to another page is never
+        // processed, nor taken as a password attempt.
+        const target = new URL('/maintenance', context.url);
+        target.searchParams.set('next', context.url.pathname + context.url.search);
+        if (context.request.method !== 'GET' && context.request.method !== 'HEAD') target.searchParams.set('sent', '1');
+        response = await context.rewrite(new Request(target, { method: 'GET', headers: context.request.headers }));
+      }
+    }
+  }
+  response ??= await next();
   const isAdmin = context.url.pathname === '/admin' || context.url.pathname.startsWith('/admin/');
   const apply = (r: Response) => {
     for (const [name, value] of Object.entries(securityHeaders(config.APP_ENV === 'production'))) {
