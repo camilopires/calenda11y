@@ -19,7 +19,13 @@ test.describe('deployment smoke checks', () => {
 
   test('feeds are cached at the edge; pages (which carry display settings) and admin are not', async ({ request }) => {
     expect((await request.get('/')).headers()['cache-control']).toBe('private, no-cache');
-    expect((await request.get('/feeds/all.ics')).headers()['cache-control']).toContain('s-maxage=3600');
+    // Vercel keeps s-maxage for its own cache and strips it before the
+    // response leaves, so check the cache itself: a repeat request is served
+    // from it.
+    const first = await request.get('/feeds/all.ics');
+    expect(first.headers()['cache-control']).toBe('public, max-age=300');
+    const repeat = await request.get('/feeds/all.ics');
+    expect(repeat.headers()['x-vercel-cache']).toMatch(/^(HIT|STALE)$/);
     expect((await request.get('/admin/login')).headers()['cache-control']).toBe('private, no-store');
   });
 
