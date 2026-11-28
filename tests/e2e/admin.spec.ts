@@ -6,6 +6,7 @@ import {
   ensureAdmin,
   ensureUser,
   fillEventForm,
+  inDays,
   ownIp,
   sentEmails,
   service,
@@ -80,6 +81,29 @@ test.describe('admin', () => {
     expect(
       sentEmails().some((m) => m.to === 'submitter@example.test' && m.subject === `Your event is published: ${title}`),
     ).toBe(true);
+  });
+
+  test('the edit form shows times and place only when the event has them', async ({ page }) => {
+    const allDay = await insertPendingEvent(`All day online ${uniq()}`, {
+      all_day: true,
+      starts_at: null,
+      ends_at: null,
+      start_date: inDays(30),
+      end_date: inDays(31),
+    });
+    const timed = await insertPendingEvent(`Timed in person ${uniq()}`, {
+      format: 'in_person',
+      country_code: 'PT',
+      city: 'Porto',
+    });
+    await signIn(page, await ensureAdmin(), `/admin/events/${allDay}`);
+    await expect(page.getByRole('radio', { name: 'No, it runs all day' })).toBeChecked();
+    await expect(page.getByLabel('Start time')).toBeHidden();
+    await expect(page.getByLabel('Country')).toBeHidden();
+    await page.goto(`/admin/events/${timed}`);
+    await expect(page.getByLabel('Start time')).toBeVisible();
+    await expect(page.getByLabel('Country')).toBeVisible();
+    await expect(page.getByLabel('Town or city')).toHaveValue('Porto');
   });
 
   test('rejecting needs a reason and a confirmation, and emails the reason', async ({ page }) => {

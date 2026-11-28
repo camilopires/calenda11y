@@ -313,8 +313,11 @@ export function validateEvent(v: EventFormValues, options: ValidateOptions): Eve
     else if (!isCountryCode(v.country)) errors.country = 'Choose a country from the list';
     if (!v.city) errors.city = 'Enter the town or city';
   }
-  tooLong('city', 'The town or city', v.city, LIMITS.city);
-  tooLong('venue', 'The venue', v.venue, LIMITS.venue);
+  // An online event's place is hidden on the form and not stored, so it isn't checked.
+  if (!online) {
+    tooLong('city', 'The town or city', v.city, LIMITS.city);
+    tooLong('venue', 'The venue', v.venue, LIMITS.venue);
+  }
 
   if (!(PRICES as readonly string[]).includes(v.price)) errors.price = 'Choose whether the event is free or paid';
   const access = new Set<AccessProvision>();

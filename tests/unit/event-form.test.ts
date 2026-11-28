@@ -91,6 +91,18 @@ describe('validateEvent', () => {
     });
   });
 
+  it('ignores the place of an online event, even if it is too long (the fields are hidden)', () => {
+    const r = validateEvent(valid({ format: 'online', city: 'x'.repeat(121), venue: 'y'.repeat(301) }), { now: NOW });
+    expect(r.ok && r.record).toMatchObject({ country_code: null, city: null, venue: null });
+  });
+
+  it('still checks the length of the place for events people attend in person', () => {
+    for (const format of ['in_person', 'hybrid']) {
+      const r = validateEvent(valid({ format, city: 'x'.repeat(121), venue: 'y'.repeat(301) }), { now: NOW });
+      expect(!r.ok && [r.errors.city, r.errors.venue]).toEqual([expect.any(String), expect.any(String)]);
+    }
+  });
+
   it('treats a blank end date as the same day', () => {
     const r = validateEvent(valid({ timing: 'all_day', start_time: '', end_time: '' }), { now: NOW });
     expect(r.ok && r.record.end_date).toBe('2026-12-04');

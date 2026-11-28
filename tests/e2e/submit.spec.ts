@@ -111,6 +111,7 @@ test.describe('adding an event', () => {
   test('a one-day event needs one date, with start and end times on one line', async ({ page }) => {
     await page.setViewportSize({ width: 1280, height: 900 });
     await page.goto('/submit');
+    await page.getByRole('radio', { name: 'Yes, it has times' }).check();
     const top = async (label: string) => (await page.getByLabel(label, { exact: true }).boundingBox())!.y;
     expect(await top('Start time')).toBe(await top('End time'));
     expect(await top('Date')).toBeLessThan(await top('Start time'));
@@ -204,6 +205,133 @@ test.describe('adding an event', () => {
     await expectNoAxeViolations(page, 'check answers');
     await page.getByRole('button', { name: 'Send for review' }).click();
     await expectNoAxeViolations(page, 'done');
+  });
+});
+
+test.describe('fields that only apply to some events', () => {
+  const NO_SCRIPT_HINTS = ['Only needed if the event has times.', 'Only needed if people can attend in person.'];
+
+  test.beforeEach(async ({ page }) => {
+    await ownIp(page);
+  });
+
+  test('times show only for events with times, and keep what was typed', async ({ page }) => {
+    await page.goto('/submit');
+    const start = page.getByLabel('Start time');
+    const end = page.getByLabel('End time');
+    await expect(start).toBeHidden();
+    await expect(end).toBeHidden();
+    await page.getByRole('radio', { name: 'Yes, it has times' }).check();
+    await expect(start).toBeVisible();
+    await expect(end).toBeVisible();
+    await expect(start).toHaveAttribute('required', '');
+    await expect(end).toHaveAttribute('required', '');
+    await start.fill('18:30');
+    await page.getByRole('radio', { name: 'No, it runs all day' }).check();
+    await expect(start).toBeHidden();
+    await expect(end).toBeHidden();
+    await expect(start).not.toHaveAttribute('required');
+    await expect(end).not.toHaveAttribute('required');
+    await page.getByRole('radio', { name: 'Yes, it has times' }).check();
+    await expect(start).toHaveValue('18:30');
+    await expect(start).toHaveAttribute('required', '');
+  });
+
+  test('the place shows only for events people can attend in person', async ({ page }) => {
+    await page.goto('/submit');
+    const country = page.getByLabel('Country');
+    const city = page.getByLabel('Town or city');
+    const venue = page.getByLabel(/^Venue and address/);
+    const place = [country, city, venue];
+    for (const f of place) await expect(f).toBeHidden();
+    for (const name of ['In person', 'In person and online']) {
+      await page.getByRole('radio', { name, exact: true }).check();
+      for (const f of place) await expect(f).toBeVisible();
+      await expect(country).toHaveAttribute('required', '');
+      await expect(city).toHaveAttribute('required', '');
+      await expect(venue).not.toHaveAttribute('required');
+      await page.getByRole('radio', { name: 'Online', exact: true }).check();
+      for (const f of place) await expect(f).toBeHidden();
+      await expect(country).not.toHaveAttribute('required');
+      await expect(city).not.toHaveAttribute('required');
+    }
+  });
+
+  test('the hints for people without JavaScript are not shown', async ({ page }) => {
+    await page.goto('/submit');
+    for (const hint of NO_SCRIPT_HINTS) await expect(page.getByText(hint)).toHaveCount(0);
+    for (const gone of ['Leave blank if it runs all day.', 'Not needed for online-only events.'])
+      await expect(page.getByText(gone)).toHaveCount(0);
+    await page.getByRole('radio', { name: 'Yes, it has times' }).check();
+    await expect(page.getByLabel('Start time')).not.toHaveAttribute('aria-describedby');
+  });
+
+  test('Tab skips hidden fields and reaches revealed ones', async ({ page }) => {
+    await page.goto('/submit');
+    // Date and time inputs have their own stops inside, so go backwards from
+    // the toggle after them.
+    const more = page.locator('details.form-more summary');
+    await page.getByRole('radio', { name: 'No, it runs all day' }).check();
+    await more.focus();
+    await page.keyboard.press('Shift+Tab');
+    await expect(page.getByLabel('Date', { exact: true })).toBeFocused();
+    await page.getByRole('radio', { name: 'Yes, it has times' }).check();
+    await more.focus();
+    await page.keyboard.press('Shift+Tab');
+    await expect(page.getByLabel('End time')).toBeFocused();
+
+    await page.getByRole('radio', { name: 'Online', exact: true }).focus();
+    await page.keyboard.press('Space');
+    await page.keyboard.press('Tab');
+    await expect(page.getByRole('radio', { name: 'Yes, it is free' })).toBeFocused();
+    await page.getByRole('radio', { name: 'In person', exact: true }).check();
+    await page.getByRole('radio', { name: 'In person', exact: true }).focus();
+    await page.keyboard.press('Tab');
+    await expect(page.getByLabel('Country')).toBeFocused();
+  });
+
+  test('fields with errors stay visible, so every error link reaches its field', async ({ page }) => {
+    await page.goto('/submit');
+    await page.getByRole('radio', { name: 'Yes, it has times' }).check();
+    await page.getByRole('radio', { name: 'In person', exact: true }).check();
+    await expectNoAxeViolations(page, 'submit form with times and place');
+    await page.getByRole('button', { name: 'Continue' }).click();
+    await expect(page.locator('.error-summary')).toBeFocused();
+    await expect(page.getByLabel('Start time')).toBeVisible();
+    await expect(page.getByLabel('Country')).toBeVisible();
+    await expectNoAxeViolations(page, 'submit errors with times and place');
+    await expect(page.getByText('Only needed if the event has times.')).toHaveCount(0);
+    // Changing the answer doesn't hide a field that has an error, but it
+    // says the field is no longer needed, and stops being required.
+    await page.getByRole('radio', { name: 'No, it runs all day' }).check();
+    await page.getByRole('radio', { name: 'Online', exact: true }).check();
+    await expect(page.getByText('Only needed if the event has times.')).toHaveCount(2);
+    await expect(page.getByText('Only needed if people can attend in person.')).toHaveCount(2);
+    await expect(page.getByLabel('Start time')).toHaveAccessibleDescription(/Only needed if the event has times\./);
+    await expect(page.getByLabel('Start time')).not.toHaveAttribute('required');
+    await expect(page.getByLabel('Country')).not.toHaveAttribute('required');
+    await expectNoAxeViolations(page, 'submit errors after changing the answers');
+    const links = page.locator('.error-summary a');
+    const count = await links.count();
+    expect(count).toBeGreaterThan(0);
+    for (let i = 0; i < count; i++) {
+      const href = (await links.nth(i).getAttribute('href'))!;
+      await links.nth(i).click();
+      const target = page.locator(href);
+      await expect(target).toBeVisible();
+      await expect(target).toBeFocused();
+    }
+  });
+
+  test('without JavaScript every field shows, with hints saying when it is needed', async ({ browser, baseURL }) => {
+    const context = await browser.newContext({ javaScriptEnabled: false, baseURL: baseURL! });
+    const page = await context.newPage();
+    await page.goto('/submit');
+    for (const label of ['Start time', 'End time', 'Country', 'Town or city'])
+      await expect(page.getByLabel(label)).toBeVisible();
+    await expect(page.getByLabel(/^Venue and address/)).toBeVisible();
+    for (const hint of NO_SCRIPT_HINTS) await expect(page.getByText(hint)).toHaveCount(2);
+    await context.close();
   });
 });
 

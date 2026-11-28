@@ -117,25 +117,29 @@ const zones = timeZones();
   {/* Most events happen on one day, so that's the default: one date, then the
       times on one line. A later end date is tucked away until it's needed. */}
   <Field name="start_date" label="Date" type="date" value={v.start_date} error={e.start_date} required />
-  <div class="filters__grid filters__grid--pair">
-    <Field
-      name="start_time"
-      label="Start time"
-      type="time"
-      value={v.start_time}
-      error={e.start_time}
-      hint="Leave blank if it runs all day."
-      showOptional={false}
-    />
-    <Field
-      name="end_time"
-      label="End time"
-      type="time"
-      value={v.end_time}
-      error={e.end_time}
-      hint="Leave blank if it runs all day."
-      showOptional={false}
-    />
+  <div data-reveal="timing" data-reveal-values="timed" data-reveal-required="start_time end_time">
+    <div class="filters__grid filters__grid--pair">
+      <Field
+        name="start_time"
+        label="Start time"
+        type="time"
+        value={v.start_time}
+        error={e.start_time}
+        hint="Only needed if the event has times."
+        hintWithoutScript
+        showOptional={false}
+      />
+      <Field
+        name="end_time"
+        label="End time"
+        type="time"
+        value={v.end_time}
+        error={e.end_time}
+        hint="Only needed if the event has times."
+        hintWithoutScript
+        showOptional={false}
+      />
+    </div>
   </div>
   <details class="form-more" open={!!v.end_date || !!e.end_date}>
     <summary>It runs over more than one day</summary>
@@ -174,28 +178,32 @@ const zones = timeZones();
     error={e.format}
     options={FORMATS.map((f) => ({ value: f, label: FORMAT_LABELS[f] }))}
   />
-  <Field
-    name="country"
-    label="Country"
-    type="select"
-    value={v.country}
-    error={e.country}
-    hint="Not needed for online-only events."
-    showOptional={false}
-    options={[{ value: '', label: 'Choose a country' }, ...countries.map((c) => ({ value: c.code, label: c.name }))]}
-    autocomplete="country"
-  />
-  <Field
-    name="city"
-    label="Town or city"
-    value={v.city}
-    error={e.city}
-    hint="Not needed for online-only events."
-    showOptional={false}
-    maxlength={LIMITS.city}
-    autocomplete="address-level2"
-  />
-  <Field name="venue" label="Venue and address" value={v.venue} error={e.venue} maxlength={LIMITS.venue} />
+  <div class="flow" data-reveal="format" data-reveal-values="in_person hybrid" data-reveal-required="country city">
+    <Field
+      name="country"
+      label="Country"
+      type="select"
+      value={v.country}
+      error={e.country}
+      hint="Only needed if people can attend in person."
+      hintWithoutScript
+      showOptional={false}
+      options={[{ value: '', label: 'Choose a country' }, ...countries.map((c) => ({ value: c.code, label: c.name }))]}
+      autocomplete="country"
+    />
+    <Field
+      name="city"
+      label="Town or city"
+      value={v.city}
+      error={e.city}
+      hint="Only needed if people can attend in person."
+      hintWithoutScript
+      showOptional={false}
+      maxlength={LIMITS.city}
+      autocomplete="address-level2"
+    />
+    <Field name="venue" label="Venue and address" value={v.venue} error={e.venue} maxlength={LIMITS.venue} />
+  </div>
 </fieldset>
 
 <fieldset class="flow form-section">
@@ -256,6 +264,53 @@ const zones = timeZones();
 </fieldset>
 
 <script>
+  // Fields that only apply to some answers (times for timed events, the
+  // place for events people attend in person) show only once that answer is
+  // chosen. Without JavaScript every field shows, with a hint saying when
+  // it's needed. A field with an error is never hidden, so every link in the
+  // error summary reaches it; if the answer changes so it no longer applies,
+  // its hint comes back to say so.
+  for (const wrapper of document.querySelectorAll<HTMLElement>('[data-reveal]')) {
+    const form = wrapper.closest('form');
+    const radios = [...(form?.querySelectorAll<HTMLInputElement>('input[type="radio"]') ?? [])].filter(
+      (r) => r.name === wrapper.dataset.reveal,
+    );
+    // With nothing to answer, leave the fields and hints showing.
+    if (radios.length === 0) continue;
+    const values = (wrapper.dataset.revealValues ?? '').split(' ');
+    const hasError = !!wrapper.querySelector('.field-error');
+    // The fields the server requires for this answer, required while it applies.
+    const requiredNames = (wrapper.dataset.revealRequired ?? '').split(' ');
+    const needed = [...wrapper.querySelectorAll<HTMLInputElement | HTMLSelectElement>('input, select')].filter((c) =>
+      requiredNames.includes(c.name),
+    );
+    const hints = [...wrapper.querySelectorAll<HTMLElement>('[data-without-script]')].map((hint) => ({
+      hint,
+      place: { parent: hint.parentNode!, before: hint.nextSibling },
+      control: wrapper.querySelector<HTMLElement>(`[aria-describedby~="${hint.id}"]`),
+    }));
+    const showHints = (show: boolean) => {
+      for (const { hint, place, control } of hints) {
+        if (show === hint.isConnected) continue;
+        if (show) place.parent.insertBefore(hint, place.before);
+        else hint.remove();
+        if (!control) continue;
+        const ids = (control.getAttribute('aria-describedby') ?? '').split(' ').filter((id) => id && id !== hint.id);
+        if (show) ids.push(hint.id);
+        if (ids.length) control.setAttribute('aria-describedby', ids.join(' '));
+        else control.removeAttribute('aria-describedby');
+      }
+    };
+    const update = () => {
+      const applies = values.includes(radios.find((r) => r.checked)?.value ?? '');
+      wrapper.hidden = !applies && !hasError;
+      showHints(!applies && hasError);
+      for (const c of needed) c.required = applies;
+    };
+    for (const r of radios) r.addEventListener('change', update);
+    update();
+  }
+
   // If no time zone is chosen yet, suggest the visitor's own. They can change it.
   const zone = document.querySelector<HTMLSelectElement>('select[name="timezone"]');
   if (zone && !zone.value) {
