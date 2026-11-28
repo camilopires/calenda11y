@@ -26,6 +26,10 @@ export default defineConfig({
   trailingSlash: 'never',
   build: { inlineStylesheets: 'never' },
   devToolbar: { enabled: false },
+  // sanitize-html is CommonJS that require()s htmlparser2, which is ES-module
+  // only. Node 24 allows that but Vercel's function loader doesn't, so bundle
+  // it (scripts/check-bundle.ts checks this after every build).
+  vite: { ssr: { noExternal: ['sanitize-html'] } },
   markdown: { syntaxHighlight: false },
   security: {
     // Replaced by our own Origin check in src/lib/security/csrf.ts, because

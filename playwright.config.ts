@@ -13,9 +13,10 @@ process.env.E2E_RESEND_WEBHOOK_SECRET ??= `whsec_${randomBytes(24).toString('bas
 const PORT = Number(process.env.E2E_PORT ?? 4322);
 const SOON_PORT = PORT + 1;
 
-// Run `ADAPTER=node APP_ENV=test pnpm build` first.
+// Run `ADAPTER=node APP_ENV=test pnpm build` first. Vercel's function loader
+// can't require() ES modules, so the test servers can't either.
 const server = (port: number, sponsorship: 'open' | 'soon') => ({
-  command: 'node dist/server/entry.mjs',
+  command: 'node --no-experimental-require-module dist/server/entry.mjs',
   url: `http://127.0.0.1:${port}/settings`,
   reuseExistingServer: !process.env.CI,
   env: {

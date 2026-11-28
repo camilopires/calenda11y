@@ -13,6 +13,7 @@
     "dev": "astro dev",
     "prebuild": "node --env-file-if-exists=.env scripts/check-env.ts",
     "build": "astro build",
+    "postbuild": "node scripts/check-bundle.ts",
     "preview": "astro preview",
     "check": "astro check",
     "lint": "eslint .",
