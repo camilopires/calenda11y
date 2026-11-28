@@ -260,7 +260,8 @@ describe('limits on reading a feed', () => {
     const many = Array.from({ length: 20 }, (_, i) => minutely(`busy${i}@x`));
     const started = Date.now();
     const page = parseIcs(vcal(...many, single('after@x')), source, NOW);
-    expect(Date.now() - started).toBeLessThan(2000);
+    // About 1s here and 2s on CI's slower machines; without the budget it takes 10s+.
+    expect(Date.now() - started).toBeLessThan(6000);
     expect(page.truncated).toBe(true);
     // The budget covers a couple of series; the rest, including the event after them, aren't read.
     expect(IMPORT_LIMITS.maxRecurrenceStepsPerFeed / IMPORT_LIMITS.maxRecurrenceSteps).toBeLessThan(20);

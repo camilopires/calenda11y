@@ -454,7 +454,8 @@ test.describe('event pages', () => {
     await expect(region).not.toHaveAttribute('tabindex');
     expect(await tabToGridRegion(page)).toBe(false);
     // It stays a named region either way.
-    await expect(page.getByRole('region', { name: /events$/ })).toBeVisible();
+    // Named by its caption, like "November 2026: 3 events" (or "1 event").
+    await expect(page.getByRole('region', { name: /: \d+ events?$/ })).toBeVisible();
     await page.setViewportSize({ width: 320, height: 640 });
     await expect(region).toHaveAttribute('tabindex', '0');
     await page.setViewportSize({ width: 1280, height: 800 });
