@@ -345,7 +345,8 @@ main {
   min-block-size: var(--target-min);
 }
 
-section + section {
+section + section,
+form + section {
   margin-block-start: var(--space-7);
 }
 
