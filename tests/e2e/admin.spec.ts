@@ -175,6 +175,44 @@ test.describe('admin', () => {
     await expect(page.getByText('Events published. 2 published.')).toBeVisible();
   });
 
+  test('"Select all" ticks and clears every event on the page', async ({ page }) => {
+    await submitEvent(page, `Select all A ${uniq()}`);
+    await submitEvent(page, `Select all B ${uniq()}`);
+    await signIn(page, await ensureAdmin());
+    const rows = page.locator('form input[name="event"]');
+    const n = await rows.count();
+    expect(n).toBeGreaterThan(1);
+    const all = page.getByRole('checkbox', { name: 'Select all events on this page' });
+    await expect(all).toBeVisible();
+    // It isn't sent with the form.
+    await expect(all).not.toHaveAttribute('name');
+    await all.focus();
+    await page.keyboard.press('Space');
+    for (let i = 0; i < n; i++) await expect(rows.nth(i)).toBeChecked();
+    await rows.first().uncheck();
+    await expect(all).toBeChecked({ indeterminate: true });
+    await expect(all).toHaveJSProperty('indeterminate', true);
+    await all.focus();
+    await page.keyboard.press('Space');
+    for (let i = 0; i < n; i++) await expect(rows.nth(i)).toBeChecked();
+    await expect(all).toBeChecked();
+    await page.keyboard.press('Space');
+    for (let i = 0; i < n; i++) await expect(rows.nth(i)).not.toBeChecked();
+    // Ticking every row by hand ticks "Select all" too.
+    for (let i = 0; i < n; i++) await rows.nth(i).check();
+    await expect(all).toBeChecked();
+    await expectNoAxeViolations(page, 'admin queue with select all');
+    await page.getByRole('button', { name: 'Publish selected events' }).click();
+    await expect(page.getByRole('heading', { level: 1, name: /^Publish \d+ events?\?$/ })).toBeFocused();
+  });
+
+  test('without JavaScript there is no "Select all"', async ({ page }) => {
+    await submitEvent(page, `No JS select ${uniq()}`);
+    await signIn(page, await ensureAdmin());
+    const html = await (await page.request.get('/admin')).text();
+    expect(html).toMatch(/<span[^>]*data-select-all[^>]*hidden|<span[^>]*hidden[^>]*data-select-all/);
+  });
+
   test('unpublishing puts an event back in the review list', async ({ page }) => {
     const title = `Unpublish ${uniq()}`;
     const id = await submitEvent(page, title);

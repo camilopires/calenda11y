@@ -73,7 +73,17 @@ const canBulk = view === 'pending' && events.length > 0;
           </caption>
           <thead>
             <tr>
-              {canBulk && <th scope="col">Select</th>}
+              {canBulk && (
+                <th scope="col">
+                  Select
+                  {/* Shown by the script below; without JavaScript there's no way to tick them all. */}
+                  <span data-select-all hidden>
+                    <label class="checkbox-target" for="select-all">
+                      <input type="checkbox" id="select-all" aria-label="Select all events on this page" />
+                    </label>
+                  </span>
+                </th>
+              )}
               <th scope="col">Event</th>
               <th scope="col">When</th>
               <th scope="col">Where</th>
@@ -136,3 +146,26 @@ const canBulk = view === 'pending' && events.length > 0;
 
   <Pagination page={page} pages={pages} href={(n) => `/admin?view=${view}&page=${n}`} />
 </AdminLayout>
+
+<script>
+  // "Select all" ticks or clears every event on this page, and shows a
+  // partly-ticked state when only some are ticked.
+  const wrap = document.querySelector<HTMLElement>('[data-select-all]');
+  const all = wrap?.querySelector<HTMLInputElement>('input');
+  const rows = [...(all?.form?.querySelectorAll<HTMLInputElement>('input[name="event"]') ?? [])];
+  if (wrap && all && rows.length) {
+    const sync = () => {
+      const ticked = rows.filter((r) => r.checked).length;
+      all.checked = ticked === rows.length;
+      all.indeterminate = ticked > 0 && ticked < rows.length;
+    };
+    all.addEventListener('change', () => {
+      for (const r of rows) r.checked = all.checked;
+      sync();
+    });
+    for (const r of rows) r.addEventListener('change', sync);
+    // The browser may restore ticks when going back to the page.
+    sync();
+    wrap.hidden = false;
+  }
+</script>
