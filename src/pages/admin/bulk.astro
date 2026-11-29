@@ -1,48 +1,118 @@
 ---
 import AdminLayout from '../../layouts/AdminLayout.astro';
-import { requireAdmin } from '../../lib/admin/auth';
-import { NeedsTypeError, VersionConflict, blockedForType, getAdminEvent, moderate } from '../../lib/admin/events';
+import ErrorSummary from '../../components/ErrorSummary.astro';
+import Field from '../../components/Field.astro';
+import { requireAdmin, takeDraft } from '../../lib/admin/auth';
+import {
+  NeedsTypeError,
+  VersionConflict,
+  blockedForType,
+  getAdminEvent,
+  moderate,
+  type EventDetail,
+} from '../../lib/admin/events';
 import { describeWhen } from '../../lib/events/dates';
+import type { FieldErrors } from '../../lib/forms/errors';
 
-const guard = await requireAdmin(Astro);
+// A reason is typed here, so it's kept if the session ends while sending (2.2.5).
+const guard = await requireAdmin(Astro, { keepDraft: true });
 if (!guard.ok) return guard.response;
-if (!guard.form) return Astro.redirect('/admin', 303);
+let form = guard.form;
+let restored = false;
+if (!form) {
+  form = await takeDraft(Astro);
+  if (!form) return Astro.redirect('/admin', 303);
+  restored = true;
+}
 
-const step = String(guard.form.get('step') ?? 'check');
-const selected = guard.form
-  .getAll('event')
-  .map(String)
-  .map((v) => /^([0-9a-f-]{36}):(\d+)$/.exec(v))
-  .filter((m): m is RegExpExecArray => m !== null)
-  .slice(0, 100)
-  .map((m) => ({ id: m[1]!, version: Number(m[2]) }));
+// No action means publish, as before; anything unknown does nothing.
+const sentAction = form.get('action');
+const action = sentAction === null || sentAction === 'publish' ? 'publish' : sentAction === 'reject' ? 'reject' : null;
+// A restored draft is shown to check again, never acted on.
+const step = restored ? 'check' : String(form.get('step') ?? 'check');
+const reasonInput = String(form.get('reason') ?? '');
+const reason = reasonInput.trim();
+const selected = action
+  ? form
+      .getAll('event')
+      .map(String)
+      .map((v) => /^([0-9a-f-]{36}):(\d+)$/.exec(v))
+      .filter((m): m is RegExpExecArray => m !== null)
+      .slice(0, 100)
+      .map((m) => ({ id: m[1]!, version: Number(m[2]) }))
+  : [];
 
-const pending = (await Promise.all(selected.map(async (s) => ({ ...s, detail: await getAdminEvent(s.id) })))).filter(
-  (d) => d.detail && d.detail.event.status === 'pending',
+// A title keeps its language, so it's read out in the right one (3.1.2).
+type Title = { text: string; lang?: string | null | undefined };
+const titleOf = (d: { detail: EventDetail | null }): Title =>
+  d.detail
+    ? { text: d.detail.event.title, lang: d.detail.event.lang }
+    : { text: 'An event that has since been deleted' };
+
+// One event failing to load is listed; it doesn't stop the others.
+const loaded = await Promise.all(
+  selected.map(async (s) => {
+    try {
+      return { ...s, detail: await getAdminEvent(s.id), loadFailed: false };
+    } catch (err) {
+      console.error(`[bulk] loading ${s.id} failed`, err);
+      return { ...s, detail: null, loadFailed: true };
+    }
+  }),
 );
+const unloadable: Title[] = loaded.filter((d) => d.loadFailed).map(() => ({ text: "An event we couldn't load" }));
+const pending = loaded.filter((d) => d.detail?.event.status === 'pending');
+// Reviewed by someone else, or deleted, since they were ticked: listed, never dropped silently.
+const gone = loaded.filter((d) => !d.loadFailed && d.detail?.event.status !== 'pending').map(titleOf);
 // Events that have never been published need a type first; they're listed, not published.
 // Both steps use the same rule, so a confirm sent without the check page skips them too.
-const details = pending.filter((d) => !blockedForType(d.detail!.event, 'approve'));
-const untyped = pending.filter((d) => blockedForType(d.detail!.event, 'approve'));
+const untyped = action === 'publish' ? pending.filter((d) => blockedForType(d.detail!.event, 'approve')) : [];
+const details = pending.filter((d) => !untyped.includes(d));
+// Only someone who added an event through the form is emailed, so only then is a reason needed.
+const needsReason = action === 'reject' && details.some((d) => d.detail!.submitter?.email);
+const verb = action === 'reject' ? 'rejected' : 'published';
 
-const conflicts: string[] = [];
-if (step === 'confirm' && details.length) {
-  let published = 0;
-  for (const d of details) {
-    try {
-      await moderate(d.detail!, 'approve', d.version);
-      published++;
-    } catch (err) {
-      if (err instanceof VersionConflict || err instanceof NeedsTypeError) conflicts.push(d.detail!.event.title);
-      else throw err;
+const errors: FieldErrors = {};
+const conflicts: Title[] = [];
+const failed: Title[] = [...unloadable];
+let done = 0;
+let finished = false;
+// Also when every choice has gone stale: the result then says none were changed, and why.
+if (step === 'confirm' && action && (details.length || gone.length || unloadable.length)) {
+  if (needsReason && !reason) errors.reason = 'Enter why these events are not being published';
+  else if (needsReason && reason.length > 2000) errors.reason = 'Keep the reason to 2000 characters or fewer';
+  if (!errors.reason) {
+    finished = true;
+    for (const d of details) {
+      try {
+        await moderate(d.detail!, action === 'reject' ? 'reject' : 'approve', d.version, needsReason ? reason : '');
+        done++;
+      } catch (err) {
+        if (err instanceof VersionConflict || err instanceof NeedsTypeError) conflicts.push(titleOf(d));
+        else {
+          // One failure shouldn't stop the rest; it's listed so it can be tried again.
+          console.error(`[bulk] ${action} failed for ${d.id}`, err);
+          failed.push(titleOf(d));
+        }
+      }
+    }
+    conflicts.unshift(...gone);
+    if (!conflicts.length && !failed.length) {
+      if (action === 'reject') return Astro.redirect(`/admin?done=bulk-rejected&n=${done}`, 303);
+      if (!untyped.length) return Astro.redirect(`/admin?done=bulk&n=${done}`, 303);
+      return Astro.redirect(`/admin?done=bulk&n=${done}&untyped=${untyped.length}`, 303);
     }
   }
-  if (!conflicts.length && !untyped.length) return Astro.redirect(`/admin?done=bulk&n=${published}`, 303);
-  if (!conflicts.length) return Astro.redirect(`/admin?done=bulk&n=${published}&untyped=${untyped.length}`, 303);
 }
+const count = (n: number) => `${n} ${n === 1 ? 'event' : 'events'}`;
 ---
 
-<AdminLayout title="Publish events" admin={guard.admin} current="queue">
+<AdminLayout
+  title={action === 'reject' ? 'Reject events' : 'Publish events'}
+  admin={guard.admin}
+  current="queue"
+  hasErrors={Object.keys(errors).length > 0}
+>
   {untyped.length > 0 && (
     <div class="notice notice--important flow-tight">
       <h2 class="small">Can't publish yet: no type</h2>
@@ -58,29 +128,78 @@ if (step === 'confirm' && details.length) {
       </ul>
     </div>
   )}
-  {details.length === 0 ? (
-    <div class="page-head flow">
+  {!finished && unloadable.length > 0 && (
+    <div class="notice notice--important flow-tight">
+      <h2 class="small">Some events couldn't be loaded</h2>
+      <p>
+        {count(unloadable.length)} you chose couldn't be loaded, so {unloadable.length === 1 ? "it's" : "they're"} left
+        out. Go back and choose {unloadable.length === 1 ? 'it' : 'them'} again to try again.
+      </p>
+    </div>
+  )}
+  {!finished && gone.length > 0 && (
+    <div class="notice notice--important flow-tight">
+      <h2 class="small">No longer waiting for review</h2>
+      <p>Someone else reviewed or removed these after you chose them, so they're left out:</p>
+      <ul>
+        {gone.map((t) => (
+          <li>
+            <span lang={t.lang ?? undefined}>{t.text}</span>
+          </li>
+        ))}
+      </ul>
+    </div>
+  )}
+  {finished ? (
+    <div class="flow">
       <h1 tabindex="-1" data-focus-on-load>
-        {untyped.length ? 'None of these can be published yet' : 'No events chosen'}
+        Some events weren't {verb}
       </h1>
-      <p>{untyped.length ? 'Each one needs a type first.' : 'Go back and tick the events you want to publish.'}</p>
+      <p>
+        {count(done)}
+        {done === 1 ? ' was' : ' were'}
+        {` ${verb}.`}
+      </p>
+      {conflicts.length > 0 && (
+        <>
+          <p>These changed while you were choosing, so we left them for you to check:</p>
+          <ul>
+            {conflicts.map((t) => (
+              <li>
+                <span lang={t.lang ?? undefined}>{t.text}</span>
+              </li>
+            ))}
+          </ul>
+        </>
+      )}
+      {failed.length > 0 && (
+        <>
+          <p>Something went wrong while saving these. Choose them again to try again:</p>
+          <ul>
+            {failed.map((t) => (
+              <li>
+                <span lang={t.lang ?? undefined}>{t.text}</span>
+              </li>
+            ))}
+          </ul>
+        </>
+      )}
       <p>
         <a class="link-standalone" href="/admin">
           Go back to the review list
         </a>
       </p>
     </div>
-  ) : conflicts.length ? (
-    <div class="flow">
+  ) : details.length === 0 ? (
+    <div class="page-head flow">
       <h1 tabindex="-1" data-focus-on-load>
-        Some events weren't published
+        {untyped.length ? 'None of these can be published yet' : 'No events chosen'}
       </h1>
-      <p>These changed while you were choosing, so we left them for you to check:</p>
-      <ul>
-        {conflicts.map((t) => (
-          <li>{t}</li>
-        ))}
-      </ul>
+      <p>
+        {untyped.length
+          ? 'Each one needs a type first.'
+          : `Go back and tick the events you want to ${action === 'reject' ? 'reject' : 'publish'}.`}
+      </p>
       <p>
         <a class="link-standalone" href="/admin">
           Go back to the review list
@@ -91,12 +210,20 @@ if (step === 'confirm' && details.length) {
     <>
       <div class="page-head">
         <h1 tabindex="-1" data-focus-on-load>
-          Publish {details.length} {details.length === 1 ? 'event' : 'events'}?
+          {action === 'reject' ? 'Reject' : 'Publish'} {count(details.length)}?
         </h1>
         <p class="lede">
-          Check the list. Each event will appear on the site straight away, and we'll email the people who added them.
+          {action === 'reject'
+            ? `None of these will be published.${needsReason ? " We'll email your reason to the people who added the ones marked below." : ''}`
+            : "Check the list. Each event will appear on the site straight away, and we'll email the people who added them."}
         </p>
       </div>
+      {restored && (
+        <div class="notice notice--important">
+          <p>You were signed out, so we kept your choices. Check them, then choose again.</p>
+        </div>
+      )}
+      <ErrorSummary errors={errors} />
       <ul class="flow-tight">
         {details.map((d) => {
           const w = describeWhen(d.detail!.event);
@@ -109,20 +236,43 @@ if (step === 'confirm' && details.length) {
               {d.detail!.event.flags.length > 0 && (
                 <strong> (flagged: {d.detail!.event.flags.join(', ').replace(/_/g, ' ')})</strong>
               )}
+              {action === 'reject' && d.detail!.submitter?.email && " (we'll email the person who added it)"}
             </li>
           );
         })}
       </ul>
-      <form method="post" class="button-row filters__actions">
+      <form method="post" class="flow" novalidate>
+        <input type="hidden" name="action" value={action ?? 'publish'} />
         {details.map((d) => (
           <input type="hidden" name="event" value={`${d.id}:${d.version}`} />
         ))}
-        <button type="submit" name="step" value="confirm">
-          Publish these events
-        </button>
-        <a class="link-standalone" href="/admin">
-          Go back without publishing
-        </a>
+        {needsReason && (
+          <Field
+            name="reason"
+            label="Reason"
+            type="textarea"
+            rows={4}
+            value={reasonInput}
+            error={errors.reason}
+            required
+            hint="Write it for the people who added the events, in plain language."
+            maxlength={2000}
+          />
+        )}
+        <div class="button-row filters__actions">
+          {action === 'reject' ? (
+            <button type="submit" name="step" value="confirm" class="button--danger">
+              Reject these events
+            </button>
+          ) : (
+            <button type="submit" name="step" value="confirm">
+              Publish these events
+            </button>
+          )}
+          <a class="link-standalone" href="/admin">
+            Go back without {action === 'reject' ? 'rejecting' : 'publishing'}
+          </a>
+        </div>
       </form>
     </>
   )}

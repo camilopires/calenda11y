@@ -11,6 +11,7 @@ import {
   sentEmails,
   service,
   signIn,
+  smallTargets,
   uniq,
 } from './support.ts';
 import type { Page } from '@playwright/test';
@@ -433,5 +434,224 @@ test.describe('wide admin tables can be scrolled with the keyboard (2.1.1)', () 
     await page.setViewportSize({ width: 320, height: 900 });
     await signIn(page, await ensureAdmin(), `/admin/events/${id}`);
     await tabToAndScroll(page, 'Changes from the source');
+  });
+});
+
+test.describe('bulk reject', () => {
+  test.beforeEach(async ({ page }) => {
+    await ownIp(page);
+  });
+
+  const status = async (id: string) =>
+    (await service().from('events').select('status').eq('id', id).single()).data!.status as string;
+  const version = async (id: string) =>
+    (await service().from('events').select('version').eq('id', id).single()).data!.version as number;
+  const origin = (page: Page) => ({ origin: new URL(page.url()).origin });
+  const rejectMail = (title: string) =>
+    sentEmails().find((m) => m.subject === `Your event was not published: ${title}`);
+
+  async function chooseAndReject(page: Page, titles: string[]) {
+    for (const t of titles) await page.getByRole('checkbox', { name: t }).check();
+    await page.getByRole('button', { name: 'Reject selected events' }).click();
+  }
+
+  test('rejecting form events needs one reason, which is emailed to each person', async ({ page }) => {
+    const a = `Bulk reject A ${uniq()}`;
+    const b = `Bulk reject B ${uniq()}`;
+    const ids = [await submitEvent(page, a), await submitEvent(page, b)];
+    await signIn(page, await ensureAdmin());
+    await chooseAndReject(page, [a, b]);
+    await expect(page.getByRole('heading', { level: 1, name: 'Reject 2 events?' })).toBeFocused();
+    await expect(page.locator('main li', { hasText: a })).toContainText("(we'll email the person who added it)");
+    await expect(page.getByLabel('Reason')).toBeVisible();
+    await expectNoAxeViolations(page, 'bulk reject check');
+    expect(await smallTargets(page)).toEqual([]);
+
+    await page.getByRole('button', { name: 'Reject these events' }).click();
+    await expect(page.locator('.error-summary')).toBeFocused();
+    await expect(page.locator('.error-summary')).toContainText('Enter why these events are not being published');
+    await expect(page).toHaveTitle(/^Error: /);
+    await expectNoAxeViolations(page, 'bulk reject with error');
+    expect(await smallTargets(page)).toEqual([]);
+    for (const id of ids) expect(await status(id)).toBe('pending');
+    expect(rejectMail(a)).toBeUndefined();
+
+    await page.getByLabel('Reason').fill('These are not about accessibility.');
+    await page.getByRole('button', { name: 'Reject these events' }).click();
+    await expect(page.getByText('Events rejected. 2 rejected.')).toBeVisible();
+    for (const id of ids) expect(await status(id)).toBe('rejected');
+    expect(rejectMail(a)?.text).toContain('These are not about accessibility.');
+    expect(rejectMail(b)?.text).toContain('These are not about accessibility.');
+  });
+
+  test('imported events, even with no type, are rejected without a reason', async ({ page }) => {
+    const a = `Import reject A ${uniq()}`;
+    const b = `Import reject B ${uniq()}`;
+    const ids = [await insertPendingEvent(a), await insertPendingEvent(b)];
+    await signIn(page, await ensureAdmin());
+    await chooseAndReject(page, [a, b]);
+    await expect(page.getByRole('heading', { level: 1, name: 'Reject 2 events?' })).toBeFocused();
+    await expect(page.getByLabel('Reason')).toHaveCount(0);
+    await expect(page.locator('main')).not.toContainText("we'll email");
+    await page.getByRole('button', { name: 'Reject these events' }).click();
+    await expect(page.getByText('Events rejected. 2 rejected.')).toBeVisible();
+    for (const id of ids) expect(await status(id)).toBe('rejected');
+  });
+
+  test('a mix of imported and form events needs a reason, and nothing changes without one', async ({ page }) => {
+    const imported = `Mixed import ${uniq()}`;
+    const fromForm = `Mixed form ${uniq()}`;
+    const ids = [await insertPendingEvent(imported), await submitEvent(page, fromForm)];
+    await signIn(page, await ensureAdmin());
+    await chooseAndReject(page, [imported, fromForm]);
+    await expect(page.getByLabel('Reason')).toBeVisible();
+    await page.getByRole('button', { name: 'Reject these events' }).click();
+    await expect(page.locator('.error-summary')).toBeFocused();
+    for (const id of ids) expect(await status(id)).toBe('pending');
+  });
+
+  test('requests sent straight to the page are checked too', async ({ page }) => {
+    const title = `Direct reject ${uniq()}`;
+    const id = await submitEvent(page, title);
+    await signIn(page, await ensureAdmin());
+    const event = async () => `${id}:${await version(id)}`;
+    const post = async (form: Record<string, string>, headers = origin(page)) =>
+      page.request.post('/admin/bulk', { headers, form: { event: await event(), ...form }, maxRedirects: 0 });
+
+    // An unknown action does nothing at all.
+    let res = await post({ action: 'rejet', step: 'confirm', reason: 'x' });
+    expect(res.status()).toBe(200);
+    expect(await res.text()).toContain('No events chosen');
+    expect(await status(id)).toBe('pending');
+
+    // A blank or too-long reason is refused, and kept.
+    res = await post({ action: 'reject', step: 'confirm', reason: '   ' });
+    expect(await res.text()).toContain('Enter why these events are not being published');
+    const long = 'y'.repeat(2001);
+    res = await post({ action: 'reject', step: 'confirm', reason: long });
+    const html = await res.text();
+    expect(html).toContain('Keep the reason to 2000 characters or fewer');
+    expect(html).toContain(long);
+    expect(await status(id)).toBe('pending');
+
+    // From another site, nothing happens.
+    res = await post({ action: 'reject', step: 'confirm', reason: 'ok' }, { origin: 'https://evil.example' });
+    expect(res.status()).toBe(403);
+    expect(await status(id)).toBe('pending');
+    expect(rejectMail(title)).toBeUndefined();
+  });
+
+  test('a publish request with no action still publishes', async ({ page }) => {
+    const title = `No action publish ${uniq()}`;
+    const id = await submitEvent(page, title);
+    await signIn(page, await ensureAdmin());
+    const res = await page.request.post('/admin/bulk', {
+      headers: origin(page),
+      form: { step: 'confirm', event: `${id}:${await version(id)}` },
+      maxRedirects: 0,
+    });
+    expect(res.status()).toBe(303);
+    expect(await status(id)).toBe('approved');
+  });
+
+  test('events changed or reviewed by someone else meanwhile are listed, not lost', async ({ page }) => {
+    const kept = `Kept ${uniq()}`;
+    const edited = `Edited ${uniq()}`;
+    const published = `Published elsewhere ${uniq()}`;
+    const ids = [await insertPendingEvent(kept), await insertPendingEvent(edited), await insertPendingEvent(published)];
+    await signIn(page, await ensureAdmin());
+    await chooseAndReject(page, [kept, edited, published]);
+    await expect(page.getByRole('heading', { level: 1, name: 'Reject 3 events?' })).toBeVisible();
+    await service().from('events').update({ summary: 'Changed meanwhile.' }).eq('id', ids[1]!);
+    await service()
+      .from('events')
+      .update({ status: 'approved', types: ['meetup'] })
+      .eq('id', ids[2]!);
+    await page.getByRole('button', { name: 'Reject these events' }).click();
+    await expect(page.getByRole('heading', { level: 1, name: "Some events weren't rejected" })).toBeFocused();
+    await expect(page.locator('main')).toContainText('1 event was rejected.');
+    await expect(page.locator('main')).toContainText(edited);
+    await expect(page.locator('main')).toContainText(published);
+    expect(await status(ids[0]!)).toBe('rejected');
+    expect(await status(ids[1]!)).toBe('pending');
+    expect(await status(ids[2]!)).toBe('approved');
+  });
+
+  test('if the session expires while rejecting, the choices and reason come back (2.2.5)', async ({ page }) => {
+    const title = `Bulk draft ${uniq()}`;
+    const second = `Bulk draft two ${uniq()}`;
+    const id = await submitEvent(page, title);
+    await insertPendingEvent(second);
+    const admin = await ensureAdmin();
+    await signIn(page, admin);
+    await chooseAndReject(page, [title, second]);
+    await page.getByLabel('Reason').fill('Kept bulk reason');
+    const cookies = await page.context().cookies();
+    await page.context().clearCookies();
+    await page.context().addCookies(cookies.filter((c) => !c.name.startsWith('sb-')));
+    await page.getByRole('button', { name: 'Reject these events' }).click();
+    await expect(page).toHaveURL(/\/admin\/login\?next=.*&expired=1$/);
+    await signIn(page, admin, '/admin/bulk');
+    await expect(page.getByText('You were signed out, so we kept your choices.')).toBeVisible();
+    await expect(page.getByRole('heading', { level: 1, name: 'Reject 2 events?' })).toBeVisible();
+    await expect(page.locator('main li', { hasText: second })).toBeVisible();
+    await expect(page.getByLabel('Reason')).toHaveValue('Kept bulk reason');
+    expect(await status(id)).toBe('pending');
+  });
+
+  test("visiting the bulk page doesn't throw away another page's kept changes", async ({ page }) => {
+    const id = await submitEvent(page, `Other draft ${uniq()}`);
+    const admin = await ensureAdmin();
+    await signIn(page, admin, `/admin/events/${id}`);
+    await page.getByLabel('Event name').fill('Still kept');
+    const cookies = await page.context().cookies();
+    await page.context().clearCookies();
+    await page.context().addCookies(cookies.filter((c) => !c.name.startsWith('sb-')));
+    await page.getByRole('button', { name: 'Save changes' }).click();
+    await expect(page).toHaveURL(/expired=1$/);
+    await signIn(page, admin, '/admin/bulk');
+    await page.goto(`/admin/events/${id}`);
+    await expect(page.getByLabel('Event name')).toHaveValue('Still kept');
+  });
+
+  test('works without JavaScript, reason and all', async ({ page: withJs, browser, baseURL }) => {
+    const title = `No JS reject ${uniq()}`;
+    const id = await submitEvent(withJs, title);
+    const context = await browser.newContext({ javaScriptEnabled: false, baseURL: baseURL! });
+    const page = await context.newPage();
+    await ownIp(page);
+    await signIn(page, await ensureAdmin());
+    await chooseAndReject(page, [title]);
+    await page.getByRole('button', { name: 'Reject these events' }).click();
+    await expect(page.locator('.error-summary')).toContainText('Enter why these events are not being published');
+    expect(await status(id)).toBe('pending');
+    await page.getByLabel('Reason').fill('Not an accessibility event.');
+    await page.getByRole('button', { name: 'Reject these events' }).click();
+    await expect(page.getByText('Events rejected. 1 rejected.')).toBeVisible();
+    expect(await status(id)).toBe('rejected');
+    expect(rejectMail(title)?.text).toContain('Not an accessibility event.');
+    await context.close();
+  });
+
+  test('when every chosen event has gone, the result says none were rejected and why', async ({ page }) => {
+    const deleted = `Deleted meanwhile ${uniq()}`;
+    const reviewed = `Revisto ${uniq()}`;
+    const ids = [await insertPendingEvent(deleted), await insertPendingEvent(reviewed, { lang: 'pt' })];
+    await signIn(page, await ensureAdmin());
+    await chooseAndReject(page, [deleted, reviewed]);
+    await expect(page.getByRole('heading', { level: 1, name: 'Reject 2 events?' })).toBeVisible();
+    await service().from('events').delete().eq('id', ids[0]!);
+    await service()
+      .from('events')
+      .update({ status: 'approved', types: ['meetup'] })
+      .eq('id', ids[1]!);
+    await page.getByRole('button', { name: 'Reject these events' }).click();
+    await expect(page.getByRole('heading', { level: 1, name: "Some events weren't rejected" })).toBeFocused();
+    await expect(page.locator('main')).toContainText('0 events were rejected.');
+    await expect(page.locator('main')).toContainText('An event that has since been deleted');
+    // The title is marked with its own language.
+    await expect(page.locator('main span[lang="pt"]', { hasText: reviewed })).toBeVisible();
+    await expectNoAxeViolations(page, 'bulk reject all gone');
+    expect(await status(ids[1]!)).toBe('approved');
   });
 });

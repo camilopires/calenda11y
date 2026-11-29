@@ -152,7 +152,6 @@ export async function requireAdmin(ctx: Ctx, options: { keepDraft?: boolean } = 
 export async function takeDraft(ctx: Ctx): Promise<FormData | null> {
   const id = ctx.cookies.get(DRAFT_COOKIE)?.value;
   if (!id || !/^[0-9a-f-]{36}$/.test(id)) return null;
-  ctx.cookies.delete(DRAFT_COOKIE, { path: '/admin' });
   const row = unwrapMaybe(
     await db()
       .from('admin_drafts')
@@ -165,5 +164,8 @@ export async function takeDraft(ctx: Ctx): Promise<FormData | null> {
     'supabase',
     'restoring admin draft',
   ) as { payload: FormValues } | null;
-  return row ? valuesToForm(row.payload) : null;
+  if (!row) return null;
+  // Only now: a draft kept for another admin page must still come back there.
+  ctx.cookies.delete(DRAFT_COOKIE, { path: '/admin' });
+  return valuesToForm(row.payload);
 }

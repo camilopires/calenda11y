@@ -29,7 +29,10 @@ const notices: Record<string, string> = {
   unpublished: 'Event taken off the site. It is waiting for review again.',
   cancelled: 'Event marked as cancelled.',
   bulk: 'Events published.',
+  'bulk-rejected': 'Events rejected.',
 };
+const bulkCount = Number(Astro.url.searchParams.get('n'));
+const bulkVerb = notice === 'bulk' ? 'published' : notice === 'bulk-rejected' ? 'rejected' : null;
 const canBulk = view === 'pending' && events.length > 0;
 ---
 
@@ -42,7 +45,9 @@ const canBulk = view === 'pending' && events.length > 0;
     <div class="notice notice--success" role="status" tabindex="-1" data-focus-on-load>
       <p>
         {notices[notice]}
-        {notice === 'bulk' && Astro.url.searchParams.get('n') ? ` ${Astro.url.searchParams.get('n')} published.` : ''}
+        {bulkVerb && Number.isInteger(bulkCount) && bulkCount >= 0 && Astro.url.searchParams.get('n')
+          ? ` ${bulkCount} ${bulkVerb}.`
+          : ''}
         {notice === 'bulk' && Number(Astro.url.searchParams.get('untyped')) > 0
           ? ` ${Number(Astro.url.searchParams.get('untyped'))} still need a type before they can be published.`
           : ''}
@@ -135,10 +140,14 @@ const canBulk = view === 'pending' && events.length > 0;
       </section>
       {canBulk && (
         <div class="button-row filters__actions">
-          <button type="submit" name="step" value="check">
+          <input type="hidden" name="step" value="check" />
+          <button type="submit" name="action" value="publish">
             Publish selected events
           </button>
-          <span class="hint">You'll be able to check the list before anything is published.</span>
+          <button type="submit" name="action" value="reject" class="button--secondary">
+            Reject selected events
+          </button>
+          <span class="hint">You'll be able to check the list before anything is published or rejected.</span>
         </div>
       )}
     </form>
