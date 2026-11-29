@@ -30,8 +30,22 @@ interface Props {
   action: string;
   month?: string;
   past?: boolean;
+  /** The button's words. */
+  submitLabel?: string;
+  /** The search landmark's name. */
+  label?: string;
 }
-const { values, errors, countries, mode, action, month, past = false } = Astro.props;
+const {
+  values,
+  errors,
+  countries,
+  mode,
+  action,
+  month,
+  past = false,
+  submitLabel = 'Show events',
+  label = 'Filter events',
+} = Astro.props;
 
 const known = new Map(countries.map((c) => [c.country_code, c.upcoming]));
 const selectedCountry = values.country.toUpperCase();
@@ -84,7 +98,7 @@ if (monthChosen && !months.some((m) => m.value === values.range)) {
 }
 ---
 
-<form class="filters" method="get" action={action} role="search" aria-label="Filter events">
+<form class="filters" method="get" action={action} role="search" aria-label={label}>
   {month && <input type="hidden" name="month" value={month} />}
   {past && <input type="hidden" name="when" value="past" />}
   <div class="filters__grid">
@@ -166,7 +180,8 @@ if (monthChosen && !months.some((m) => m.value === values.range)) {
     <>
       <input type="hidden" name="at" value={values.at} />
       <input type="hidden" name="u" value={values.unit} />
-      <input type="hidden" name="near_from" value={values.near} />
+      {/* The name the position belongs to, so a place edited while fixing another error is still looked up. */}
+      <input type="hidden" name="near_from" value={values.nearFrom ?? values.near} />
     </>
   )}
   {values.near && (
@@ -238,7 +253,7 @@ if (monthChosen && !months.some((m) => m.value === values.range)) {
   </details>
 
   <div class="button-row filters__actions">
-    <button type="submit">Show events</button>
+    <button type="submit">{submitLabel}</button>
     <a class="link-standalone" href={month ? `${action}?month=${month}` : past ? `${action}?when=past` : action}>
       Clear filters
     </a>

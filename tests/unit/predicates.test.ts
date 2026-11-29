@@ -400,6 +400,23 @@ describe('near filter', () => {
       'events within 25 miles of Chatham, Kent',
     );
   });
+
+  it('says when online events are included too', () => {
+    expect(describeFilters(parse('near=Chatham%2C%20Kent&at=51.38,0.52&u=mi&within=25&online=include').filters)).toBe(
+      'events within 25 miles of Chatham, Kent, and online events',
+    );
+    // Not when another filter leaves online events out.
+    for (const extra of ['format=in_person', 'country=GB']) {
+      const qs = `near=Chatham%2C%20Kent&at=51.38,0.52&u=mi&within=25&online=include&${extra}`;
+      expect(describeFilters(parse(qs).filters), extra).not.toContain('online events');
+    }
+  });
+
+  it("doesn't look a place up while the distance is wrong", () => {
+    const p = parse('near=Lisbon&within=999');
+    expect(p.errors.within).toBe('Choose a distance from the list');
+    expect(p.lookup).toBeUndefined();
+  });
 });
 
 describe('long place names', () => {

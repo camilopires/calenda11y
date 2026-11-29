@@ -41,8 +41,11 @@ const pageHref = (n: number) => {
   return qs ? `/?${qs}` : '/';
 };
 const feedQuery = filtersToParams(filters, { includePage: false });
-feedQuery.delete('when');
+// A subscription has no fixed date window, so dates stay behind.
+for (const k of ['when', 'range', 'from', 'to', 'month']) feedQuery.delete(k);
 const feedQs = feedQuery.toString();
+// While a place is still to be chosen or fixed, a subscription would silently leave it out.
+const canSubscribe = !choices && !errors.near && !errors.within;
 
 const where =
   filters.country === ONLINE ? ' you can join online' : filters.country ? ` in ${countryName(filters.country)}` : '';
@@ -97,8 +100,16 @@ const countText =
         </a>
       ) : (
         <>
-          <a href={`/subscribe${feedQs ? `?${feedQs}` : ''}`}>Subscribe to these events</a> or{' '}
-          <a href={`/calendar${feedQs ? `?${feedQs}` : ''}`}>see them on a month calendar</a>
+          {canSubscribe && (
+            <>
+              <a href={`/subscribe${feedQs ? `?${feedQs}` : ''}`}>Subscribe to these events</a> (it keeps your filters)
+              or{' '}
+            </>
+          )}
+          {/* On its own it isn't in a sentence, so it needs the full target size. */}
+          <a class={canSubscribe ? undefined : 'link-standalone'} href={`/calendar${feedQs ? `?${feedQs}` : ''}`}>
+            {canSubscribe ? 'see' : 'See'} them on a month calendar
+          </a>
         </>
       )}
     </p>

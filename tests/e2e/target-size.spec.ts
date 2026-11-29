@@ -8,6 +8,8 @@ test.describe('target size', () => {
     '/events/lisbon-inclusive-design-meetup',
     '/submit',
     '/subscribe',
+    '/subscribe?near=Medway',
+    '/subscribe?price=free&cfp=open',
     '/subscribe/email',
     '/sponsor',
     '/settings',

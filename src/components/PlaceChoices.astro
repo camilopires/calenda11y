@@ -13,7 +13,9 @@ const { near, choices } = Astro.props;
   <ul>
     {choices.map((c) => (
       <li>
-        <a href={c.href}>{c.label}</a>
+        <a class="link-standalone" href={c.href}>
+          {c.label}
+        </a>
       </li>
     ))}
   </ul>

@@ -1,14 +1,34 @@
 ---
 import BaseLayout from '../../layouts/BaseLayout.astro';
 import ErrorSummary from '../../components/ErrorSummary.astro';
+import FilterForm from '../../components/FilterForm.astro';
+import PlaceChoices from '../../components/PlaceChoices.astro';
 import { webcalUrl } from '../../lib/calendar/links';
 import { env } from '../../lib/env';
-import { describeFilters, filtersToParams, withoutCfp } from '../../lib/events/predicates';
-import { parseFeedFilters } from '../../lib/calendar/feeds';
+import { describeFilters, filtersToParams, parseFilters, withoutCfp } from '../../lib/events/predicates';
 import { countryCounts } from '../../lib/events/query';
 import { countryName } from '../../lib/events/model';
+import { resolveNear } from '../../lib/geo/resolve';
+import { clientIp } from '../../lib/security/ratelimit';
 
-const { filters, errors } = parseFeedFilters(Astro.url.searchParams);
+// A subscription has no fixed date window, so dates from the list never come along.
+const params = new URLSearchParams(Astro.url.searchParams);
+for (const k of ['range', 'from', 'to', 'month', 'when', 'page']) params.delete(k);
+const parsed = parseFilters(params);
+const { filters, values, active } = parsed;
+const errors = { ...parsed.errors };
+// A typed place is looked up here (once; then it's in the link).
+let choices: Array<{ label: string; href: string }> | undefined;
+if (parsed.lookup) {
+  const r = await resolveNear(parsed.lookup, Astro.url, clientIp(Astro.request, Astro.clientAddress));
+  if (r.kind === 'redirect') return Astro.redirect(r.href, 303);
+  if (r.kind === 'choose') choices = r.choices;
+  else errors.near = r.message;
+}
+const hasErrors = Object.keys(errors).length > 0;
+// No links until the choices are settled, so nobody subscribes to the wrong events.
+const ready = !hasErrors && !choices;
+
 const qs = filtersToParams(filters, { includePage: false }).toString();
 const site = env().SITE_URL;
 const feedPath = qs ? `/feeds/events.ics?${qs}` : '/feeds/all.ics';
@@ -19,124 +39,177 @@ const cfpFeedUrl = new URL(`/feeds/cfp.ics${cfpParams.size ? `?${cfpParams}` : '
 const newRssUrl = new URL(qs ? `/feeds/new.rss?${qs}` : '/feeds/new.rss', site).href;
 const rssUrl = new URL(qs ? `/feeds/events.rss?${qs}` : '/feeds/events.rss', site).href;
 const description = describeFilters(filters);
-const topCountries = (await countryCounts()).sort((a, b) => b.upcoming - a.upcoming).slice(0, 8);
+
+// Email keeps countries, formats, types, topics and a place; say what it can't keep.
+const emailCantKeep = [
+  filters.price && 'price',
+  filters.access.length > 0 && 'access provisions',
+  filters.q && 'search words',
+].filter((x): x is string => !!x);
+const listWords = (xs: string[]) => (xs.length > 1 ? `${xs.slice(0, -1).join(', ')} or ${xs.at(-1)}` : xs[0]);
+
+const countries = await countryCounts();
+const topCountries = [...countries].sort((a, b) => b.upcoming - a.upcoming).slice(0, 8);
 ---
 
-<BaseLayout
-  hasErrors={Object.keys(errors).length > 0}
-  title="Subscribe to events"
-  nav="subscribe"
-  crumbLabel="Subscribe"
->
+<BaseLayout hasErrors={hasErrors} title="Subscribe to events" nav="subscribe" crumbLabel="Subscribe">
   <div class="page-head">
     <h1>Subscribe to events</h1>
     <p class="lede">Get new accessibility events in your calendar app, a feed reader, or your inbox.</p>
   </div>
 
-  <ErrorSummary errors={errors} />
+  <ErrorSummary errors={errors} targets={{ format: 'f-format', access: 'f-access' }} />
 
-  <section aria-labelledby="calendar-sub" class="flow">
-    <h2 id="calendar-sub">In your calendar app</h2>
-    <p>
-      You're subscribing to <strong>{description}</strong>. Your calendar app checks for changes a few times a day, so
-      new events appear and changed or cancelled ones update on their own.
-    </p>
-    <p>
-      <a class="button" href={webcalUrl(feedUrl)}>
-        Subscribe in my calendar app
-      </a>
-    </p>
-    <div class="field">
-      <label for="feed-url">Calendar feed address</label>
-      <p class="hint" id="feed-url-hint">
-        Copy this if your calendar app asks for a web address (URL).
-      </p>
-      <input id="feed-url" type="url" readonly value={feedUrl} aria-describedby="feed-url-hint" />
-    </div>
-
-    <h3>Google Calendar</h3>
-    <ol>
-      <li>Copy the calendar feed address above.</li>
-      <li>
-        On a computer, open Google Calendar. Next to "Other calendars", choose "Add other calendars", then "From URL".
-      </li>
-      <li>Paste the address and choose "Add calendar".</li>
-    </ol>
-    <h3>Outlook</h3>
-    <ol>
-      <li>Copy the calendar feed address above.</li>
-      <li>In Outlook on the web, go to Calendar, choose "Add calendar", then "Subscribe from web".</li>
-      <li>Paste the address, give the calendar a name, and choose "Import".</li>
-    </ol>
-    <h3>Apple Calendar</h3>
-    <ol>
-      <li>Choose "Subscribe in my calendar app" above. Calendar opens and asks you to confirm.</li>
-      <li>On an iPhone or iPad, choose "Subscribe" when asked.</li>
-    </ol>
-  </section>
-
-  <section aria-labelledby="cfp-sub" class="flow">
-    <h2 id="cfp-sub">Calls for speakers</h2>
-    <p>
-      Put the last day to apply to speak at each event in your calendar, as an all-day entry. It follows the same
-      country, format and type choices as above.
-    </p>
-    <p>
-      <a class="button" href={webcalUrl(cfpFeedUrl)}>
-        Add speaking deadlines to my calendar
-      </a>
-    </p>
-    <div class="field">
-      <label for="cfp-feed-url">Speaking deadlines feed address</label>
-      <p class="hint" id="cfp-feed-url-hint">
-        Copy this if your calendar app asks for a web address (URL).
-      </p>
-      <input id="cfp-feed-url" type="url" readonly value={cfpFeedUrl} aria-describedby="cfp-feed-url-hint" />
-    </div>
-  </section>
-
-  <section aria-labelledby="email-sub" class="flow">
-    <h2 id="email-sub">By email</h2>
-    <p>
-      Get a weekly or monthly email of upcoming events, or hear when events are added or changed. You can unsubscribe
-      with one click.
-    </p>
-    <p>
-      <a class="button" href={`/subscribe/email${qs ? `?${qs}` : ''}`}>
-        Get events by email
-      </a>
-    </p>
-  </section>
+  {choices && <PlaceChoices near={values.near} choices={choices} />}
 
   <section aria-labelledby="choose" class="flow">
-    <h2 id="choose">Choose different events</h2>
-    <p>
-      <a href={qs ? `/?${qs}` : '/'}>Filter the list of events</a>, then choose "Subscribe to these events". Or pick one
-      of these:
-    </p>
-    <ul>
+    <h2 id="choose">Choose which events</h2>
+    <FilterForm
+      values={values}
+      errors={errors}
+      countries={countries}
+      mode="grid"
+      action="/subscribe"
+      submitLabel="Use these choices"
+      label="Choose events to subscribe to"
+    />
+    {/* Until a place is settled the summary would leave it out, so it waits too. */}
+    {ready && (
+      <p id="subscribe-summary" tabindex="-1" data-focus-on-load={active ? '' : undefined}>
+        You're subscribing to <strong>{description}</strong>.
+      </p>
+    )}
+    {filters.near && (
+      <p class="small">
+        Place search by <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>.
+      </p>
+    )}
+    <p>Or start from one of these:</p>
+    <ul class="bare-list">
       <li>
-        <a href="/subscribe">All events</a>
+        <a class="link-standalone" href="/subscribe">
+          All events
+        </a>
       </li>
       <li>
-        <a href="/subscribe?country=online">Events you can join online</a>
+        <a class="link-standalone" href="/subscribe?country=online">
+          Events you can join online
+        </a>
       </li>
       {topCountries.map((c) => (
         <li>
-          <a href={`/subscribe?country=${c.country_code}`}>Events in {countryName(c.country_code)}</a>
+          <a class="link-standalone" href={`/subscribe?country=${c.country_code}`}>
+            Events in {countryName(c.country_code)}
+          </a>
         </li>
       ))}
     </ul>
   </section>
 
-  <section aria-labelledby="rss" class="flow">
-    <h2 id="rss">In a feed reader</h2>
-    <p>
-      Add this <abbr title="Really Simple Syndication">RSS</abbr> feed to your feed reader:{' '}
-      <a href={rssUrl}>RSS feed of {description}</a>.
-    </p>
-    <p>
-      To hear as soon as events are added or changed: <a href={newRssUrl}>just added and changed</a>.
-    </p>
+  <section aria-labelledby="how" class="flow">
+    <h2 id="how">Choose how to get them</h2>
+    {!ready ? (
+      <p class="notice">
+        {choices
+          ? 'Choose a place above to get your subscription links.'
+          : 'Fix the errors above to get your subscription links.'}
+      </p>
+    ) : (
+      <>
+        <h3 id="calendar-sub">In your calendar app</h3>
+        <p>
+          Your calendar app gets exactly these events. It checks for changes a few times a day, so new events appear and
+          changed or cancelled ones update on their own.
+        </p>
+        <p>
+          <a class="button" href={webcalUrl(feedUrl)}>
+            Subscribe in my calendar app
+          </a>
+        </p>
+        <div class="field">
+          <label for="feed-url">Calendar feed address</label>
+          <p class="hint" id="feed-url-hint">
+            Copy this if your calendar app asks for a web address (URL).
+          </p>
+          <input id="feed-url" type="url" readonly value={feedUrl} aria-describedby="feed-url-hint" />
+        </div>
+
+        <h4>Google Calendar</h4>
+        <ol>
+          <li>Copy the calendar feed address above.</li>
+          <li>
+            On a computer, open Google Calendar. Next to "Other calendars", choose "Add other calendars", then "From
+            URL".
+          </li>
+          <li>Paste the address and choose "Add calendar".</li>
+        </ol>
+        <h4>Outlook</h4>
+        <ol>
+          <li>Copy the calendar feed address above.</li>
+          <li>In Outlook on the web, go to Calendar, choose "Add calendar", then "Subscribe from web".</li>
+          <li>Paste the address, give the calendar a name, and choose "Import".</li>
+        </ol>
+        <h4>Apple Calendar</h4>
+        <ol>
+          <li>Choose "Subscribe in my calendar app" above. Calendar opens and asks you to confirm.</li>
+          <li>On an iPhone or iPad, choose "Subscribe" when asked.</li>
+        </ol>
+
+        <h3 id="cfp-sub">Calls for speakers</h3>
+        <p>
+          Put the last day to apply to speak at each of these events in your calendar, as an all-day entry. Calls that
+          closed in the last 30 days stay in, so they don't disappear straight away.
+        </p>
+        <p>
+          <a class="button" href={webcalUrl(cfpFeedUrl)}>
+            Add speaking deadlines to my calendar
+          </a>
+        </p>
+        <div class="field">
+          <label for="cfp-feed-url">Speaking deadlines feed address</label>
+          <p class="hint" id="cfp-feed-url-hint">
+            Copy this if your calendar app asks for a web address (URL).
+          </p>
+          <input id="cfp-feed-url" type="url" readonly value={cfpFeedUrl} aria-describedby="cfp-feed-url-hint" />
+        </div>
+
+        <h3 id="email-sub">By email</h3>
+        <p>
+          Get a weekly or monthly email of these events, or hear when events are added or changed. You can unsubscribe
+          with one click.
+        </p>
+        {(emailCantKeep.length > 0 || filters.cfp) && (
+          <p id="email-note">
+            {emailCantKeep.length > 0 && (
+              <>
+                Emails can't filter by {listWords(emailCantKeep)}, so they'll also include events those choices leave
+                out.{' '}
+              </>
+            )}
+            {filters.cfp && (
+              <>
+                Emails can't show only events open for speakers. Instead, you can ask for calls for speakers that are
+                closing soon.{' '}
+              </>
+            )}
+            You can choose countries, formats, types, topics and a place on the next page.
+          </p>
+        )}
+        <p>
+          <a class="button" href={`/subscribe/email${qs ? `?${qs}` : ''}`}>
+            Get events by email
+          </a>
+        </p>
+
+        <h3 id="rss">In a feed reader</h3>
+        <p>
+          Add this <abbr title="Really Simple Syndication">RSS</abbr> feed of these events to your feed reader:{' '}
+          <a href={rssUrl}>RSS feed of {description}</a>.
+        </p>
+        <p>
+          To hear as soon as events are added or changed: <a href={newRssUrl}>just added and changed</a>.
+        </p>
+      </>
+    )}
   </section>
 </BaseLayout>

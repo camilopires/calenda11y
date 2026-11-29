@@ -166,8 +166,10 @@ export function parseFilters(params: URLSearchParams): ParsedFilters {
     if (!(RADII as readonly number[]).includes(radius)) errors.within = 'Choose a distance from the list';
     const pos = parseAt(values.at);
     if (values.at && !pos) errors.near = "That place link doesn't work. Search for the place again";
+    // A wrong distance is fixed first: a lookup would turn it into a different, valid one in the link.
+    else if (errors.within) lookup = undefined;
     else if (!pos || (values.nearFrom !== null && values.nearFrom !== values.near)) lookup = values.near;
-    else if (!errors.within) {
+    else {
       filters.near = {
         ...pos,
         radius,
@@ -415,7 +417,15 @@ export function describeFilters(filters: Filters): string {
   parts.push(text);
   if (filters.access.length)
     parts.push(`with ${filters.access.map((a) => ACCESS_LABELS[a].toLowerCase()).join(' and ')}`);
-  if (filters.near) parts.push(withinWords(filters.near));
+  if (filters.near) {
+    // Online events come along only where the country and format filters let them.
+    const formats = effectiveFormats(filters);
+    const online =
+      filters.near.includeOnline &&
+      (!filters.country || filters.country === ONLINE) &&
+      (!formats || formats.includes('online'));
+    parts.push(withinWords(filters.near) + (online ? ', and online events' : ''));
+  }
   if (filters.cfp) parts.push('with an open call for speakers');
   if (filters.q) parts.push(`matching “${filters.q}”`);
   const window =
