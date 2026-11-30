@@ -1,6 +1,7 @@
 ---
 import BaseLayout from '../layouts/BaseLayout.astro';
 import { sponsorshipOpen } from '../lib/env';
+import { OPERATOR } from '../lib/site';
 
 // Update these when the site is audited.
 const LAST_REVIEWED = '27 November 2026';
@@ -72,9 +73,8 @@ const MANUAL_AUDIT_DONE = false;
 
     <h2>Tell us about a problem</h2>
     <p>
-      If something on calenda11y doesn't work for you, email{' '}
-      <a href="mailto:accessibility@calenda11y.org">accessibility@calenda11y.org</a>. Tell us the page and what went
-      wrong. We aim to reply within 5 working days.
+      If something on calenda11y doesn't work for you, email <a href={`mailto:${OPERATOR.email}`}>{OPERATOR.email}</a>.
+      Tell us the page and what went wrong. We aim to reply within 5 working days.
     </p>
 
     <p class="small muted">This statement was last reviewed on {LAST_REVIEWED}.</p>
