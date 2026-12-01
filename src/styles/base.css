@@ -166,6 +166,14 @@ a:hover {
   outline-offset: var(--focus-offset);
 }
 
+/* Tabbing onto Chrome's own calendar or clock button inside a date or time
+   field leaves the field only :focus-within, and the button itself can't be
+   styled. Keep the field's ring on whenever any part of it has focus (2.4.13). */
+input:is([type='date'], [type='time']):focus-within {
+  outline: var(--focus-width) solid var(--c-focus-ring);
+  outline-offset: var(--focus-offset);
+}
+
 a:focus-visible {
   background: var(--c-highlight);
   color: var(--c-on-highlight);
@@ -1123,7 +1131,8 @@ svg {
     border: 2px solid CanvasText;
     forced-color-adjust: auto;
   }
-  :focus-visible {
+  :focus-visible,
+  input:is([type='date'], [type='time']):focus-within {
     outline: 3px solid Highlight;
   }
   a:focus-visible {

@@ -13,16 +13,12 @@ const { errors, general = [], targets = {} } = Astro.props;
 const entries = Object.entries(errors);
 const show = entries.length > 0 || general.length > 0;
 // No role="alert": focus moves here on load, which announces it, and an
-// alert as well makes some screen readers read it twice.
+// alert as well makes some screen readers read it twice. No aria-labelledby
+// either: a plain div can't have a name, and the heading inside is read anyway.
 ---
 
 {show && (
-  <div
-    class="notice notice--error error-summary"
-    aria-labelledby="error-summary-title"
-    tabindex="-1"
-    data-focus-on-load
-  >
+  <div class="notice notice--error error-summary" tabindex="-1" data-focus-on-load>
     <h2 id="error-summary-title">{t('error.summary.title')}</h2>
     <ul>
       {general.map((g) => (

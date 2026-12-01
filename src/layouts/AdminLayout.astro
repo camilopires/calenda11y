@@ -17,7 +17,7 @@ const { title, admin, breadcrumbs = [], current, isRoot = false, hasErrors = fal
 const crumbs = isRoot ? [] : [{ href: '/admin', label: 'Admin' }, ...breadcrumbs];
 const issues = await problems();
 const nav = [
-  { key: 'queue', href: '/admin', label: 'Events' },
+  { key: 'queue', href: '/admin', label: 'Review queue' },
   { key: 'reports', href: '/admin/reports', label: 'Reports' },
   { key: 'sources', href: '/admin/sources', label: 'Import sources' },
   { key: 'jobs', href: '/admin/jobs', label: 'Scheduled jobs' },
