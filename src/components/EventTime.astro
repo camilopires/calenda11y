@@ -13,11 +13,41 @@ const timed = !event.all_day && !!event.starts_at;
 
 <time datetime={event.all_day ? event.local_start_date : (event.starts_at ?? event.local_start_date)}>{when.date}</time>
 {', '}
-{/* The time zone toggle fills [data-viewer] and swaps which one is hidden, so the
-    event's own time (with its explained abbreviations) is never rewritten. */}
-<span data-local-time data-start={timed ? event.starts_at : undefined} data-end={timed ? event.ends_at : undefined}>
+{/* The event's own time, written on the server. With JavaScript, the visitor's
+    own time is added on the line below when it differs. */}
+<span
+  data-local-time
+  data-start={timed ? event.starts_at : undefined}
+  data-end={timed ? event.ends_at : undefined}
+  data-zone={timed ? event.timezone : undefined}
+>
   <span data-own>
     <Abbreviated text={when.time} />
   </span>
-  {timed && <span data-viewer hidden />}
+  {timed && <span data-viewer class="event-time__viewer" hidden />}
 </span>
+
+<script>
+  import { viewerTimeLine } from '../lib/events/viewer-time';
+  import { splitAbbreviations } from '../lib/text/abbr';
+
+  const zone = Intl.DateTimeFormat().resolvedOptions().timeZone;
+  for (const el of document.querySelectorAll<HTMLElement>('[data-local-time][data-start]')) {
+    const viewer = el.querySelector<HTMLElement>('[data-viewer]');
+    const { start, end, zone: eventZone } = el.dataset;
+    if (!viewer || !start || !end || !eventZone) continue;
+    const line = viewerTimeLine(start, end, eventZone, zone);
+    if (!line) continue;
+    // Built as nodes, not HTML, with UTC and GMT explained (WCAG 3.1.4).
+    viewer.replaceChildren(
+      ...splitAbbreviations(line).map((part) => {
+        if (!part.title) return document.createTextNode(part.text);
+        const abbr = document.createElement('abbr');
+        abbr.title = part.title;
+        abbr.textContent = part.text;
+        return abbr;
+      }),
+    );
+    viewer.hidden = false;
+  }
+</script>

@@ -45,6 +45,8 @@ export default defineConfig({
     baseURL: `http://127.0.0.1:${PORT}`,
     trace: 'retain-on-failure',
     deviceScaleFactor: 1,
+    // The same on every machine: the visitor's own time line depends on it.
+    timezoneId: 'UTC',
   },
   projects: [
     {

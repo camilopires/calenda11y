@@ -129,7 +129,7 @@ test.describe('filter panel', () => {
     expect(new URL(page.url()).search).toBe('?when=past');
   });
 
-  test('reading order: results count, links, tags, time zone, events', async ({ page }) => {
+  test('reading order: results count, links, tags, then the events', async ({ page }) => {
     await page.setViewportSize({ width: 1280, height: 900 });
     await page.goto('/?format=online&price=free');
     expect(await focusedId(page)).toBe('results-count');
@@ -144,7 +144,7 @@ test.describe('filter panel', () => {
       'Remove filter: Free ×',
       'Remove filter: Online ×',
       'Clear filters',
-      expect.stringMatching(/^Show times in my time zone/),
+      ((await page.locator('.event__title a').first().textContent()) ?? '').trim().replace(/\s+/g, ' '),
     ]);
   });
 

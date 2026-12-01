@@ -3,7 +3,6 @@ import BaseLayout from '../../layouts/BaseLayout.astro';
 import EventTime from '../../components/EventTime.astro';
 import RichText from '../../components/RichText.astro';
 import AddToCalendar from '../../components/AddToCalendar.astro';
-import TimeZoneToggle from '../../components/TimeZoneToggle.astro';
 import {
   ACCESS_LABELS,
   FORMAT_LABELS,
@@ -116,7 +115,6 @@ const cfpText = cfpSentence(event, new Date());
           </>
         )}
       </dl>
-      {!event.all_day && <TimeZoneToggle />}
     </section>
 
     {cfpText && event.cfp_url && (

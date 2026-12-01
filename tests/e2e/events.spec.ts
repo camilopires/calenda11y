@@ -377,22 +377,6 @@ test.describe('event pages', () => {
     await expect(page.getByText('This event has ended.')).toBeVisible();
   });
 
-  test('the time zone toggle converts times and back', async ({ browser, baseURL }) => {
-    const context = await browser.newContext({ timezoneId: 'America/New_York', baseURL: baseURL! });
-    const page = await context.newPage();
-    await page.goto('/events/lisbon-inclusive-design-meetup');
-    const toggle = page.getByRole('button', { name: /Show times in my time zone \(New York\)/ });
-    await toggle.click();
-    await expect(toggle).toHaveAttribute('aria-pressed', 'true');
-    await expect(page.getByText(/13:30 to 15:30 your time/)).toBeVisible();
-    await toggle.click();
-    await expect(page.getByText(/18:30 to 20:30, Lisbon time/)).toBeVisible();
-    // Switching back keeps the explained abbreviation, and hides the converted time.
-    await expect(page.locator('main abbr[title="Greenwich Mean Time"]').first()).toBeVisible();
-    await expect(page.getByText(/13:30 to 15:30 your time/)).toBeHidden();
-    await context.close();
-  });
-
   test('country pages normalise the code and 404 for unknown ones', async ({ page }) => {
     await page.goto('/countries/pt');
     await expect(page).toHaveURL(/\/countries\/PT$/);
@@ -485,5 +469,77 @@ test.describe('event pages', () => {
     await page.goto('/glossary');
     await expect(page.locator('dt', { hasText: /^UTC$/ })).toBeVisible();
     await expect(page.locator('dt', { hasText: /^GMT$/ })).toBeVisible();
+  });
+});
+
+// The visitor's own time is added under each event's time, with no button.
+const viewerLine = (page: Page) => page.locator('main [data-viewer]:not([hidden])');
+const clock = (iso: string, timeZone: string) =>
+  new Intl.DateTimeFormat('en-GB', { timeZone, hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).format(
+    new Date(iso),
+  );
+
+test.describe("the visitor's own time, in New York", () => {
+  test.use({ timezoneId: 'America/New_York' });
+
+  test('shows under the event time, worked out from the event itself', async ({ page }) => {
+    await page.goto('/events/lisbon-inclusive-design-meetup');
+    const when = page.locator('main [data-local-time]');
+    const start = (await when.getAttribute('data-start'))!;
+    const end = (await when.getAttribute('data-end'))!;
+    await expect(page.getByText(/18:30 to 20:30, Lisbon time/)).toBeVisible();
+    await expect(viewerLine(page)).toHaveText(
+      `${clock(start, 'America/New_York')} to ${clock(end, 'America/New_York')} your time (New York)`,
+    );
+    // The event's own time keeps its explained abbreviation.
+    await expect(page.locator('main [data-own] abbr[title="Greenwich Mean Time"]')).toBeVisible();
+    await expect(page.getByRole('button', { name: /time zone/i })).toHaveCount(0);
+  });
+
+  test('is not added to all-day events', async ({ page }) => {
+    await page.goto('/events/toronto-a11y-camp');
+    await expect(page.locator('main h1')).toBeVisible();
+    await expect(viewerLine(page)).toHaveCount(0);
+  });
+});
+
+test.describe("the visitor's own time, in London", () => {
+  test.use({ timezoneId: 'Europe/London' });
+
+  test('is left out when it would repeat the event time', async ({ page }) => {
+    await page.goto('/events/lisbon-inclusive-design-meetup');
+    await expect(page.getByText(/18:30 to 20:30, Lisbon time/)).toBeVisible();
+    await expect(viewerLine(page)).toHaveCount(0);
+  });
+});
+
+test.describe("the visitor's own time, in Tokyo", () => {
+  test.use({ timezoneId: 'Asia/Tokyo' });
+
+  test('shows on event cards, with the day when it differs', async ({ page }) => {
+    await page.goto('/');
+    const card = page.locator('article', { has: page.getByRole('link', { name: 'Lisbon Inclusive Design Meetup' }) });
+    await expect(card.locator('[data-viewer]')).toHaveText(/your time \(Tokyo\), \w{3} \d{1,2} \w{3}$/);
+  });
+});
+
+test.describe("the visitor's own time, on UTC", () => {
+  test.use({ timezoneId: 'Etc/UTC' });
+
+  test('explains UTC', async ({ page }) => {
+    await page.goto('/events/berlin-a11y-stammtisch');
+    await expect(viewerLine(page)).toHaveText(/your time \(UTC\)$/);
+    await expect(viewerLine(page).locator('abbr[title="Coordinated Universal Time"]')).toHaveText('UTC');
+  });
+});
+
+test.describe("the visitor's own time, without JavaScript", () => {
+  test.use({ timezoneId: 'America/New_York', javaScriptEnabled: false });
+
+  test('only the event time shows', async ({ page }) => {
+    await page.goto('/events/lisbon-inclusive-design-meetup');
+    await expect(page.getByText(/18:30 to 20:30, Lisbon time/)).toBeVisible();
+    await expect(viewerLine(page)).toHaveCount(0);
+    await expect(page.getByRole('button', { name: /time zone/i })).toHaveCount(0);
   });
 });

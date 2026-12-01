@@ -1161,8 +1161,8 @@ svg {
   padding: 0;
 }
 
-.tz-toggle {
-  margin-block: var(--space-4);
+.event-time__viewer:not([hidden]) {
+  display: block;
 }
 
 .calendar-links li + li {
