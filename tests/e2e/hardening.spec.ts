@@ -1,5 +1,6 @@
 import { expect, expectNoAxeViolations, test } from '../a11y/fixtures.ts';
 import { fleschKincaid } from '../../src/lib/text/readability.ts';
+import { openAllFilters } from './support.ts';
 
 const SITE_COPY = [
   '/',
@@ -215,12 +216,22 @@ test.describe('long words and big text (1.4.10, 1.4.4)', () => {
         if (['/', '/topics/careers', '/countries/pt'].includes(path))
           await expect(page.getByRole('link', { name: `${long} meetup` })).toBeVisible();
         await expect(page.locator('footer')).toContainText(sponsorName);
-        const problem = await page.evaluate(() => {
+        // The filters start closed on narrow screens: check them open, with every section.
+        // As on /submit, the browser's date control can't shrink below its digits at 320px
+        // with 175% text or more and wide spacing, so there only the date boxes may stick out.
+        const dateLimit = path === '/' && c.width === 320 && /size=(175|200)&spacing=wide/.test(c.display);
+        if (path === '/') await openAllFilters(page);
+        const problem = await page.evaluate((dateLimit) => {
           const vw = document.documentElement.clientWidth;
-          if (document.documentElement.scrollWidth > vw)
+          if (!dateLimit && document.documentElement.scrollWidth > vw)
             return `page is ${document.documentElement.scrollWidth}px wide`;
           // Nothing sticks out of its card or the screen, even where overflow would hide it.
-          for (const el of document.querySelectorAll<HTMLElement>('.event *, .wordmark, .wordmark *')) {
+          for (const el of document.querySelectorAll<HTMLElement>(
+            '.event *, .wordmark, .wordmark *, #filters-panel *',
+          )) {
+            // Not shown: hidden text, or inside a closed section (Chrome keeps its old size).
+            if (el.closest('.visually-hidden, details:not([open]) > :not(summary)')) continue;
+            if (dateLimit && el.matches('input[type=date]')) continue;
             const r = el.getBoundingClientRect();
             if (r.width && r.right > vw + 0.5) return `${el.tagName}.${el.className} ends at ${r.right}`;
             const card = el.closest('.event');
@@ -228,7 +239,7 @@ test.describe('long words and big text (1.4.10, 1.4.4)', () => {
               return `${el.tagName}.${el.className} sticks out of its card`;
           }
           return null;
-        });
+        }, dateLimit);
         expect(problem, `${path} at ${c.width}px, ${c.display}`).toBeNull();
       }
     });

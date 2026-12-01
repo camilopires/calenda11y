@@ -3,6 +3,7 @@ import { existsSync } from 'node:fs';
 import { defineConfig } from 'astro/config';
 import node from '@astrojs/node';
 import vercel from '@astrojs/vercel';
+import { FILTER_TOGGLE_HASH } from './src/lib/ui/filter-toggle.mjs';
 
 // Make .env available to server code through process.env in dev and build.
 if (existsSync('.env')) process.loadEnvFile('.env');
@@ -49,6 +50,8 @@ export default defineConfig({
       ],
       scriptDirective: {
         resources: ["'self'", 'https://challenges.cloudflare.com'],
+        // The filter toggle runs inline so it acts before the first paint.
+        hashes: [FILTER_TOGGLE_HASH],
       },
     },
   },

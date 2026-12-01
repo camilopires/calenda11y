@@ -2,6 +2,7 @@
 import BaseLayout from '../layouts/BaseLayout.astro';
 import ErrorSummary from '../components/ErrorSummary.astro';
 import FilterForm from '../components/FilterForm.astro';
+import FilterLayout from '../components/FilterLayout.astro';
 import MonthGrid from '../components/MonthGrid.astro';
 import {
   addDays,
@@ -13,6 +14,7 @@ import {
   weekdayIndex,
 } from '../lib/events/dates';
 import { buildMonthGrid } from '../lib/events/grid';
+import { appliedFilters } from '../lib/events/applied';
 import { filtersToParams, parseFilters } from '../lib/events/predicates';
 import { clock, countryCounts, listAllEvents } from '../lib/events/query';
 import { resolveNear } from '../lib/geo/resolve';
@@ -56,6 +58,10 @@ const filters = {
 const [events, countries] = await Promise.all([listAllEvents(filters, c), countryCounts()]);
 const grid = buildMonthGrid(month, events, c.today);
 
+// The visitor's own filters, not the grid's date window.
+const tags = appliedFilters(parsed.filters, Astro.url);
+const hasErrors = Object.keys(errors).length > 0;
+
 const keep = filtersToParams(parsed.filters, { includePage: false });
 const monthHref = (m: string) => {
   const p = new URLSearchParams(keep);
@@ -74,7 +80,7 @@ const listQs = keep.toString();
 ---
 
 <BaseLayout
-  hasErrors={Object.keys(errors).length > 0}
+  hasErrors={hasErrors}
   title={`Month view: ${formatMonthYear(month)}`}
   nav="calendar"
   crumbLabel="Month view"
@@ -87,47 +93,51 @@ const listQs = keep.toString();
   <ErrorSummary errors={errors} targets={{ month: 'month-nav', format: 'f-format', access: 'f-access' }} />
 
   {choices && <PlaceChoices near={parsed.values.near} choices={choices} />}
-  <FilterForm
-    values={parsed.values}
-    errors={errors}
-    countries={countries}
-    mode="grid"
-    action="/calendar"
-    month={month}
-  />
+  <FilterLayout tags={tags} clearHref={`/calendar?month=${month}`} keepOpen={hasErrors} stacked>
+    <FilterForm
+      slot="filters"
+      values={parsed.values}
+      errors={errors}
+      countries={countries}
+      mode="grid"
+      action="/calendar"
+      month={month}
+      folded
+    />
 
-  <nav aria-label="Months" id="month-nav" class="results-bar">
-    <ul class="button-row bare-list">
-      <li>
-        <a class="button button--secondary" href={monthHref(shiftMonth(month, -1))}>
-          Previous month<span class="visually-hidden">: {formatMonthYear(shiftMonth(month, -1))}</span>
-        </a>
-      </li>
-      <li>
-        <a class="button button--secondary" href={monthHref(shiftMonth(month, 1))}>
-          Next month<span class="visually-hidden">: {formatMonthYear(shiftMonth(month, 1))}</span>
-        </a>
-      </li>
-      {month !== monthOf(c.today) && (
+    <nav aria-label="Months" id="month-nav" class="results-bar" slot="head">
+      <ul class="button-row bare-list">
         <li>
-          <a class="link-standalone" href={monthHref(monthOf(c.today))}>
-            Go to this month
+          <a class="button button--secondary" href={monthHref(shiftMonth(month, -1))}>
+            Previous month<span class="visually-hidden">: {formatMonthYear(shiftMonth(month, -1))}</span>
           </a>
         </li>
-      )}
-    </ul>
-    <p class="small">
-      <a class="link-standalone" href={listQs ? `/?${listQs}` : '/'}>
-        See these events as a list
-      </a>
-    </p>
-  </nav>
+        <li>
+          <a class="button button--secondary" href={monthHref(shiftMonth(month, 1))}>
+            Next month<span class="visually-hidden">: {formatMonthYear(shiftMonth(month, 1))}</span>
+          </a>
+        </li>
+        {month !== monthOf(c.today) && (
+          <li>
+            <a class="link-standalone" href={monthHref(monthOf(c.today))}>
+              Go to this month
+            </a>
+          </li>
+        )}
+      </ul>
+      <p class="small">
+        <a class="link-standalone" href={listQs ? `/?${listQs}` : '/'}>
+          See these events as a list
+        </a>
+      </p>
+    </nav>
 
-  <MonthGrid grid={grid} dayHref={dayHref} />
+    <MonthGrid grid={grid} dayHref={dayHref} />
 
-  {parsed.filters.near && (
-    <p class="small">
-      Place search by <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>.
-    </p>
-  )}
+    {parsed.filters.near && (
+      <p class="small">
+        Place search by <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>.
+      </p>
+    )}
+  </FilterLayout>
 </BaseLayout>

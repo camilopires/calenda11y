@@ -168,3 +168,12 @@ export async function smallTargets(page: Page): Promise<string[]> {
     return out;
   });
 }
+
+/** Shows the filter panel (on narrow screens it starts closed) and opens every section in it. */
+export async function openAllFilters(page: Page): Promise<void> {
+  const toggle = page.locator('#filters-toggle');
+  if ((await toggle.isVisible()) && (await toggle.getAttribute('aria-expanded')) === 'false') await toggle.click();
+  await page.evaluate(() => {
+    for (const d of document.querySelectorAll<HTMLDetailsElement>('#filters-panel details')) d.open = true;
+  });
+}

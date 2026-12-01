@@ -74,15 +74,12 @@ test.describe('event pages', () => {
     await context.close();
   });
 
-  test('filtering by type works without JavaScript, from the visible part of the form', async ({
-    browser,
-    baseURL,
-  }) => {
+  test('filtering by type works without JavaScript, from its folded section', async ({ browser, baseURL }) => {
     const context = await browser.newContext({ javaScriptEnabled: false, baseURL: baseURL! });
     const page = await context.newPage();
     await page.goto('/');
-    // Format and Type are not hidden under "More filters".
-    await expect(page.getByRole('checkbox', { name: 'Online', exact: true })).toBeVisible();
+    // Sections open without JavaScript too: they're native <details>.
+    await page.locator('summary', { hasText: 'Event type' }).click();
     await page.getByRole('checkbox', { name: 'Conference', exact: true }).check();
     await page.getByRole('button', { name: 'Show events' }).click();
     await expect(page).toHaveURL(/[?&]type=conference/);
@@ -161,6 +158,7 @@ test.describe('event pages', () => {
     const context = await browser.newContext({ javaScriptEnabled: false, baseURL: baseURL! });
     const page = await context.newPage();
     await page.goto('/');
+    await page.locator('summary', { hasText: 'Speaking' }).click();
     await page.getByRole('checkbox', { name: 'Open for speakers' }).check();
     await page.getByRole('button', { name: 'Show events' }).click();
     await expect(page).toHaveURL(/[?&]cfp=open/);
@@ -264,7 +262,7 @@ test.describe('event pages', () => {
 
   test('"More filters" counts the topics chosen', async ({ page }) => {
     await page.goto('/?topic=testing&topic=law&access=captions');
-    await expect(page.locator('details.filters__more summary')).toHaveText(/More filters: 3 chosen/);
+    await expect(page.locator('details.filters__more summary')).toHaveAccessibleName('More filters 3 chosen');
   });
 
   test('near me works without JavaScript: one match goes straight to results, with distances', async ({
@@ -277,6 +275,7 @@ test.describe('event pages', () => {
     // A normal search with "Within" left alone is fine.
     await page.getByRole('button', { name: 'Show events' }).click();
     await expect(page.locator('.error-summary')).toHaveCount(0);
+    await page.locator('summary', { hasText: 'Location' }).click();
     await page.getByLabel('Near').fill('Chatham');
     await page.getByRole('button', { name: 'Show events' }).click();
     await expect.poll(() => new URL(page.url()).searchParams.get('at')).toBe('51.3807,0.5214');

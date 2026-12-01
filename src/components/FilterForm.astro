@@ -1,6 +1,7 @@
 ---
 import Field from './Field.astro';
 import ChoiceGroup from './ChoiceGroup.astro';
+import FilterSection from './FilterSection.astro';
 import type { FieldErrors } from '../lib/forms/errors';
 import {
   ACCESS_LABELS,
@@ -34,6 +35,8 @@ interface Props {
   submitLabel?: string;
   /** The search landmark's name. */
   label?: string;
+  /** In the filter panel: one column, with groups folded into sections. */
+  folded?: boolean;
 }
 const {
   values,
@@ -45,6 +48,7 @@ const {
   past = false,
   submitLabel = 'Show events',
   label = 'Filter events',
+  folded = false,
 } = Astro.props;
 
 const known = new Map(countries.map((c) => [c.country_code, c.upcoming]));
@@ -80,11 +84,19 @@ const moreActive = [
 ].some(Boolean);
 // Topics count once each, whichever spelling the link used.
 const chosenTopics = new Set(values.topics.filter((t) => topicFromSlug(t)));
+// Counts are of real choices: a repeated or unknown value in the link isn't one.
+const distinctValid = (chosen: string[], allowed: readonly string[]) =>
+  new Set(chosen.filter((v) => allowed.includes(v))).size;
 const moreCount =
   chosenTopics.size +
-  values.access.length +
+  distinctValid(values.access, ACCESS_PROVISIONS) +
   (!monthChosen && values.from ? 1 : 0) +
   (!monthChosen && values.to ? 1 : 0);
+
+// A folded section opens when something in it is chosen or has an error.
+const locationOpen = Boolean(values.near || errors.near || errors.within);
+const formatCount = distinctValid(values.formats, FORMATS);
+const typeCount = distinctValid(values.types, EVENT_TYPES);
 
 // "Within" reads in the place's unit; miles until a place says otherwise.
 const unitWord = shownUnit(!!values.at, values.unit) === 'km' ? 'km' : 'miles';
@@ -98,7 +110,13 @@ if (monthChosen && !months.some((m) => m.value === values.range)) {
 }
 ---
 
-<form class="filters" method="get" action={action} role="search" aria-label={label}>
+<form
+  class:list={['filters', { 'filters--folded': folded }]}
+  method="get"
+  action={action}
+  role="search"
+  aria-label={label}
+>
   {month && <input type="hidden" name="month" value={month} />}
   {past && <input type="hidden" name="when" value="past" />}
   <div class="filters__grid">
@@ -150,30 +168,38 @@ if (monthChosen && !months.some((m) => m.value === values.range)) {
         { value: 'paid', label: 'Paid' },
       ]}
     />
-    <Field
-      name="near"
-      label="Near"
-      type="search"
-      value={values.near}
-      error={errors.near}
-      maxlength={NEAR_MAX}
-      hint="A town, city or postcode"
-      showOptional={false}
-    />
-    <Field
-      name="within"
-      label="Within"
-      hint="From that place"
-      type="select"
-      value={values.within || (values.near ? '25' : '')}
-      error={errors.within}
-      showOptional={false}
-      options={[
-        // Without a place there's nothing to measure from.
-        ...(values.near ? [] : [{ value: '', label: 'Any distance' }]),
-        ...RADII.map((r) => ({ value: String(r), label: `${r} ${unitWord}` })),
-      ]}
-    />
+    <FilterSection folded={folded} title="Location" count={values.near ? 1 : 0} open={locationOpen}>
+      <Field
+        name="near"
+        label="Near"
+        type="search"
+        value={values.near}
+        error={errors.near}
+        maxlength={NEAR_MAX}
+        hint="A town, city or postcode"
+        showOptional={false}
+      />
+      <Field
+        name="within"
+        label="Within"
+        hint="From that place"
+        type="select"
+        value={values.within || (values.near ? '25' : '')}
+        error={errors.within}
+        showOptional={false}
+        options={[
+          // Without a place there's nothing to measure from.
+          ...(values.near ? [] : [{ value: '', label: 'Any distance' }]),
+          ...RADII.map((r) => ({ value: String(r), label: `${r} ${unitWord}` })),
+        ]}
+      />
+      {folded && values.near && (
+        <div class="choice">
+          <input type="checkbox" id="f-online-include" name="online" value="include" checked={values.includeOnline} />
+          <label for="f-online-include">Also show online events</label>
+        </div>
+      )}
+    </FilterSection>
   </div>
   {/* The place the search was last looked up from, so an edited "Near" is looked up again and a resubmit isn't. */}
   {nearResolved && (
@@ -184,7 +210,7 @@ if (monthChosen && !months.some((m) => m.value === values.range)) {
       <input type="hidden" name="near_from" value={values.nearFrom ?? values.near} />
     </>
   )}
-  {values.near && (
+  {!folded && values.near && (
     <div class="choice">
       <input type="checkbox" id="f-online-include" name="online" value="include" checked={values.includeOnline} />
       <label for="f-online-include">Also show online events</label>
@@ -192,36 +218,60 @@ if (monthChosen && !months.some((m) => m.value === values.range)) {
   )}
 
   <div class="filters__kinds">
-    <ChoiceGroup
-      name="format"
-      legend="Format"
-      type="checkbox"
-      inline
-      value={values.formats}
-      error={errors.format}
-      options={FORMATS.map((f) => ({ value: f, label: FORMAT_LABELS[f] }))}
-    />
-    <ChoiceGroup
-      name="type"
-      legend="Type"
-      type="checkbox"
-      inline
-      value={values.types}
-      error={errors.type}
-      options={EVENT_TYPES.map((t) => ({ value: t, label: TYPE_LABELS[t] }))}
-    />
-    <ChoiceGroup
-      name="cfp"
-      legend="Speaking"
-      type="checkbox"
-      value={values.cfp ? ['open'] : []}
-      error={errors.cfp}
-      options={[{ value: 'open', label: 'Open for speakers' }]}
-    />
+    <FilterSection folded={folded} title="Format" count={formatCount} open={formatCount > 0 || !!errors.format}>
+      <ChoiceGroup
+        name="format"
+        legendHidden={folded}
+        legend="Format"
+        type="checkbox"
+        inline
+        value={values.formats}
+        error={errors.format}
+        options={FORMATS.map((f) => ({ value: f, label: FORMAT_LABELS[f] }))}
+      />
+    </FilterSection>
+    <FilterSection folded={folded} title="Event type" count={typeCount} open={typeCount > 0 || !!errors.type}>
+      <ChoiceGroup
+        name="type"
+        legendHidden={folded}
+        legend="Type"
+        type="checkbox"
+        inline
+        value={values.types}
+        error={errors.type}
+        options={EVENT_TYPES.map((t) => ({ value: t, label: TYPE_LABELS[t] }))}
+      />
+    </FilterSection>
+    <FilterSection folded={folded} title="Speaking" count={values.cfp ? 1 : 0} open={values.cfp || !!errors.cfp}>
+      <ChoiceGroup
+        name="cfp"
+        legendHidden={folded}
+        legend="Speaking"
+        type="checkbox"
+        value={values.cfp ? ['open'] : []}
+        error={errors.cfp}
+        options={[{ value: 'open', label: 'Open for speakers' }]}
+      />
+    </FilterSection>
   </div>
 
-  <details class="filters__more" open={moreActive}>
-    <summary>More filters{moreCount > 0 && <>: {moreCount} chosen</>}</summary>
+  <details class:list={['filters__more', { filters__section: folded }]} open={moreActive}>
+    {folded ? (
+      <summary>
+        <span>
+          More filters
+          {moreCount > 0 && (
+            <>
+              {' '}
+              <span aria-hidden="true">({moreCount})</span>
+              <span class="visually-hidden">{moreCount} chosen</span>
+            </>
+          )}
+        </span>
+      </summary>
+    ) : (
+      <summary>More filters{moreCount > 0 && <>: {moreCount} chosen</>}</summary>
+    )}
     {mode === 'list' && (
       <fieldset>
         <legend class="label">Dates</legend>

@@ -15,6 +15,8 @@ interface Props {
   inline?: boolean;
   /** Render the legend as a heading-sized label. */
   legendSize?: 'large' | 'normal';
+  /** Only for screen readers: a visible heading already names the group. */
+  legendHidden?: boolean;
 }
 const {
   name,
@@ -27,6 +29,7 @@ const {
   required = false,
   inline = false,
   legendSize = 'normal',
+  legendHidden = false,
 } = Astro.props;
 const selected = new Set(Array.isArray(value) ? value : value ? [value] : []);
 const id = fieldId(name);
@@ -36,7 +39,7 @@ const describedBy = [errorId, hintId].filter(Boolean).join(' ') || undefined;
 ---
 
 <fieldset class:list={['field', { 'field--error': error }]} aria-describedby={describedBy} id={`${id}-group`}>
-  <legend class:list={[{ label: legendSize === 'normal' }]}>
+  <legend class:list={[{ label: legendSize === 'normal' && !legendHidden, 'visually-hidden': legendHidden }]}>
     {legend}
     {!required && type === 'checkbox' && <span class="optional"> (optional)</span>}
   </legend>

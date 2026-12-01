@@ -3,6 +3,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
 import ErrorSummary from '../components/ErrorSummary.astro';
 import EventList from '../components/EventList.astro';
 import FilterForm from '../components/FilterForm.astro';
+import FilterLayout from '../components/FilterLayout.astro';
 import Pagination from '../components/Pagination.astro';
 import TimeZoneToggle from '../components/TimeZoneToggle.astro';
 import { t } from '../i18n/t';
@@ -14,6 +15,7 @@ import { resolveNear } from '../lib/geo/resolve';
 import { clientIp } from '../lib/security/ratelimit';
 import PlaceChoices from '../components/PlaceChoices.astro';
 import { countryCounts, listEvents } from '../lib/events/query';
+import { appliedFilters } from '../lib/events/applied';
 
 const parsed = parseFilters(Astro.url.searchParams);
 const { filters, values, active } = parsed;
@@ -46,6 +48,8 @@ for (const k of ['when', 'range', 'from', 'to', 'month']) feedQuery.delete(k);
 const feedQs = feedQuery.toString();
 // While a place is still to be chosen or fixed, a subscription would silently leave it out.
 const canSubscribe = !choices && !errors.near && !errors.within;
+const tags = appliedFilters(filters, Astro.url);
+const hasErrors = Object.keys(errors).length > 0;
 
 const where =
   filters.country === ONLINE ? ' you can join online' : filters.country ? ` in ${countryName(filters.country)}` : '';
@@ -64,7 +68,7 @@ const countText =
 ---
 
 <BaseLayout
-  hasErrors={Object.keys(errors).length > 0}
+  hasErrors={hasErrors}
   title={past ? 'Past accessibility events' : t('site.tagline')}
   nav="events"
   isHome={!past}
@@ -83,64 +87,75 @@ const countText =
 
   {choices && <PlaceChoices near={values.near} choices={choices} />}
 
-  <FilterForm values={values} errors={errors} countries={countries} mode="list" action="/" past={past} />
+  <FilterLayout tags={tags} clearHref={past ? '/?when=past' : '/'} keepOpen={hasErrors}>
+    <FilterForm
+      slot="filters"
+      values={values}
+      errors={errors}
+      countries={countries}
+      mode="list"
+      action="/"
+      past={past}
+      folded
+    />
 
-  <div class="results-bar">
-    <p
-      id="results-count"
-      tabindex="-1"
-      data-focus-on-load={active && Object.keys(errors).length === 0 && !choices ? '' : undefined}
-    >
-      <strong>{countText}</strong>
-    </p>
-    <p class="small">
-      {past ? (
-        <a class="link-standalone" href="/">
-          See upcoming events
-        </a>
-      ) : (
-        <>
-          {canSubscribe && (
-            <>
-              <a href={`/subscribe${feedQs ? `?${feedQs}` : ''}`}>Subscribe to these events</a> (it keeps your filters)
-              or{' '}
-            </>
-          )}
-          {/* On its own it isn't in a sentence, so it needs the full target size. */}
-          <a class={canSubscribe ? undefined : 'link-standalone'} href={`/calendar${feedQs ? `?${feedQs}` : ''}`}>
-            {canSubscribe ? 'see' : 'See'} them on a month calendar
+    <div class="results-bar" slot="head">
+      <p
+        id="results-count"
+        tabindex="-1"
+        data-focus-on-load={active && Object.keys(errors).length === 0 && !choices ? '' : undefined}
+      >
+        <strong>{countText}</strong>
+      </p>
+      <p class="small">
+        {past ? (
+          <a class="link-standalone" href="/">
+            See upcoming events
           </a>
-        </>
-      )}
-    </p>
-  </div>
-
-  {near && (
-    <p class="small">
-      Place search by <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>.
-    </p>
-  )}
-
-  {result.events.length > 0 && <TimeZoneToggle />}
-
-  {result.events.length > 0 ? (
-    <EventList events={result.events} distance={distance} />
-  ) : (
-    <div class="notice flow-tight">
-      <p>Try fewer filters, or search for a different word.</p>
-      <p>
-        Know about an event that's missing? <a href="/submit">Add an event to calenda11y</a>.
+        ) : (
+          <>
+            {canSubscribe && (
+              <>
+                <a href={`/subscribe${feedQs ? `?${feedQs}` : ''}`}>Subscribe to these events</a> (it keeps your
+                filters) or{' '}
+              </>
+            )}
+            {/* On its own it isn't in a sentence, so it needs the full target size. */}
+            <a class={canSubscribe ? undefined : 'link-standalone'} href={`/calendar${feedQs ? `?${feedQs}` : ''}`}>
+              {canSubscribe ? 'see' : 'See'} them on a month calendar
+            </a>
+          </>
+        )}
       </p>
     </div>
-  )}
 
-  <Pagination page={result.page} pages={result.pages} href={pageHref} />
+    {near && (
+      <p class="small">
+        Place search by <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>.
+      </p>
+    )}
 
-  {!past && (
-    <p class="small">
-      <a class="link-standalone" href="/?when=past">
-        See past events
-      </a>
-    </p>
-  )}
+    {result.events.length > 0 && <TimeZoneToggle />}
+
+    {result.events.length > 0 ? (
+      <EventList events={result.events} distance={distance} />
+    ) : (
+      <div class="notice flow-tight">
+        <p>Try fewer filters, or search for a different word.</p>
+        <p>
+          Know about an event that's missing? <a href="/submit">Add an event to calenda11y</a>.
+        </p>
+      </div>
+    )}
+
+    <Pagination page={result.page} pages={result.pages} href={pageHref} />
+
+    {!past && (
+      <p class="small">
+        <a class="link-standalone" href="/?when=past">
+          See past events
+        </a>
+      </p>
+    )}
+  </FilterLayout>
 </BaseLayout>

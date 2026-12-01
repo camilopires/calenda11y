@@ -1,0 +1,67 @@
+---
+// The filters beside the results (or above them on narrow screens and the
+// month view), with a button to show or hide them and the filters in use as
+// tags that each remove one. Without JavaScript the button stays hidden and
+// the filters always show.
+import type { AppliedFilter } from '../lib/events/applied';
+import { FILTER_TOGGLE_SCRIPT } from '../lib/ui/filter-toggle.mjs';
+
+interface Props {
+  tags: AppliedFilter[];
+  /** The same page with no filters. */
+  clearHref: string;
+  /** Start open whatever the screen size: the page has errors to fix in the filters. */
+  keepOpen: boolean;
+  /** Always above the results, never beside them (the month grid needs the width). */
+  stacked?: boolean;
+}
+const { tags, clearHref, keepOpen, stacked = false } = Astro.props;
+---
+
+<div class:list={['filter-layout', { 'filter-layout--stacked': stacked }]} data-filters="open">
+  <button
+    type="button"
+    id="filters-toggle"
+    class="button--secondary filter-layout__toggle"
+    aria-expanded="true"
+    aria-controls="filters-panel"
+    hidden
+  >
+    <span data-label>Hide filters</span>
+    {tags.length > 0 && (
+      <span data-count hidden>
+        <span aria-hidden="true">({tags.length})</span>
+        <span class="visually-hidden">{tags.length} applied</span>
+      </span>
+    )}
+  </button>
+  <div id="filters-panel" class="filter-layout__panel" data-keep-open={keepOpen ? '' : undefined}>
+    <slot name="filters" />
+  </div>
+  <script is:inline data-filter-toggle set:html={FILTER_TOGGLE_SCRIPT} />
+  <div class="filter-layout__results">
+    <slot name="head" />
+    {tags.length > 0 && (
+      <div class="applied-filters">
+        <p class="applied-filters__title" id="applied-filters-title">
+          Applied filters:
+        </p>
+        <ul class="applied-filters__list bare-list" aria-labelledby="applied-filters-title">
+          {tags.map((tag) => (
+            <li>
+              <a class="button button--secondary applied-filters__tag" href={tag.href}>
+                <span class="visually-hidden">Remove filter: </span>
+                {tag.label}
+                <span aria-hidden="true"> ×</span>
+              </a>
+            </li>
+          ))}
+        </ul>
+        <a class="link-standalone" href={clearHref}>
+          Clear filters
+        </a>
+      </div>
+    )}
+    <slot />
+  </div>
+</div>

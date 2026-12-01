@@ -1,0 +1,36 @@
+---
+// A group of filters that folds away in the filter panel, and is shown as it
+// is everywhere else (the Subscribe page's form).
+interface Props {
+  folded: boolean;
+  title: string;
+  /** How many choices are made in it, shown on the heading. */
+  count?: number;
+  /** Open when something in it is chosen or has an error. */
+  open?: boolean;
+}
+const { folded, title, count = 0, open = false } = Astro.props;
+---
+
+{folded ? (
+  <details class="filters__section" open={open}>
+    <summary>
+      {/* One span, so the heading and its count underline as one. */}
+      <span>
+        {title}
+        {count > 0 && (
+          <>
+            {' '}
+            <span aria-hidden="true">({count})</span>
+            <span class="visually-hidden">{count} chosen</span>
+          </>
+        )}
+      </span>
+    </summary>
+    <div class="filters__section-body">
+      <slot />
+    </div>
+  </details>
+) : (
+  <slot />
+)}

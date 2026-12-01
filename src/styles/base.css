@@ -785,6 +785,117 @@ details[open] > summary::before {
   margin-block-end: var(--space-5);
 }
 
+/* ---------- Filter panel ---------- */
+
+/* The filters beside the results from 60em (above them below that, and on
+   the month view), with a button to hide them. Hidden, the results take the
+   whole width. */
+.filter-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-5);
+  align-items: start;
+}
+
+.filter-layout__toggle {
+  justify-self: start;
+}
+
+.filter-layout__panel .filters {
+  margin-block-end: 0;
+}
+
+.filter-layout__results {
+  min-inline-size: 0;
+}
+
+@media (min-width: 60em) {
+  .filter-layout:not(.filter-layout--stacked) {
+    grid-template-columns: 17rem minmax(0, 1fr);
+  }
+
+  .filter-layout:not(.filter-layout--stacked) > .filter-layout__toggle,
+  .filter-layout[data-filters='closed']:not(.filter-layout--stacked) > .filter-layout__results {
+    grid-column: 1 / -1;
+  }
+}
+
+/* In the sidebar everything is one column; on the month view the main
+   fields keep their columns. */
+.filter-layout:not(.filter-layout--stacked) .filters__grid,
+.filter-layout:not(.filter-layout--stacked) .filters__grid--pair,
+.filter-layout:not(.filter-layout--stacked) .choices--inline {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.filters--folded {
+  padding: var(--space-4);
+}
+
+/* A fieldset is as wide as its widest control by default: at big text sizes
+   the date boxes would widen every group in "More filters" with them. */
+.filters--folded fieldset,
+.filters--folded .filters__grid > * {
+  min-inline-size: 0;
+}
+
+.filters--folded .field {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.filters--folded .filters__kinds {
+  grid-template-columns: minmax(0, 1fr);
+  gap: 0;
+  margin-block-start: 0;
+}
+
+/* Folded groups: a row each, divided by lines. */
+.filters--folded .filters__section {
+  grid-column: 1 / -1;
+  margin-block-start: 0;
+  border-block-end: var(--border-width) solid var(--c-border);
+  padding-block: var(--space-1);
+}
+
+/* Location, the first section, also has a line above it. */
+.filters--folded .filters__grid > .filters__section {
+  border-block-start: var(--border-width) solid var(--c-border);
+}
+
+.filters__section-body {
+  display: grid;
+  gap: var(--space-4);
+  padding-block: var(--space-2) var(--space-3);
+}
+
+.filters--folded .filters__more > :not(summary) {
+  margin-block: var(--space-2) var(--space-3);
+}
+
+.applied-filters {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2) var(--space-3);
+  margin-block-end: var(--space-5);
+}
+
+.applied-filters__title {
+  font-weight: 700;
+}
+
+.applied-filters__list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  margin: 0;
+}
+
+.applied-filters__tag {
+  padding-inline: var(--space-3);
+  font-weight: 400;
+}
+
 /* ---------- Pagination ---------- */
 
 .pagination ul {
@@ -1024,6 +1135,8 @@ svg {
   .site-header,
   .site-footer,
   .filters,
+  .filter-layout__toggle,
+  .applied-filters,
   .skip-link,
   .pagination {
     display: none;
