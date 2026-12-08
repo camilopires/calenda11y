@@ -66,3 +66,30 @@ jobs:
           name: playwright-report
           path: playwright-report/
           retention-days: 7
+
+  # Applies new migrations to the live database once every test has passed.
+  # Needs SUPABASE_ACCESS_TOKEN and SUPABASE_DB_PASSWORD in the "production"
+  # environment. Make this job a Vercel deployment check, so new code never
+  # goes live before its migration. Migrations must also work with the code
+  # that's live until the deploy finishes.
+  migrate:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    needs: [checks, integration-and-e2e]
+    runs-on: ubuntu-latest
+    environment: production
+    concurrency:
+      group: migrate-production
+      cancel-in-progress: false
+    env:
+      SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
+      SUPABASE_DB_PASSWORD: ${{ secrets.SUPABASE_DB_PASSWORD }}
+    steps:
+      - uses: actions/checkout@v5
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v5
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm exec supabase link --project-ref ffljbphxaephcxjhvivr
+      - run: pnpm exec supabase db push --yes
