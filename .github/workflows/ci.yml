@@ -91,5 +91,12 @@ jobs:
           node-version-file: .nvmrc
           cache: pnpm
       - run: pnpm install --frozen-lockfile
+      - name: Check the secrets are set
+        run: |
+          if [ -z "$SUPABASE_ACCESS_TOKEN" ]; then
+            echo "::error::Add SUPABASE_ACCESS_TOKEN to the production environment"
+            exit 1
+          fi
       - run: pnpm exec supabase link --project-ref ffljbphxaephcxjhvivr
-      - run: pnpm exec supabase db push --yes
+      # --remote: without it, this CLI pushes to a local database.
+      - run: pnpm exec supabase db push --remote --yes
