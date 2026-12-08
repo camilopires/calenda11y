@@ -55,6 +55,51 @@ export function newSubmissionForAdmins(e: EventLike & { id: string }, flags: str
   ]);
 }
 
+export interface ImportReviewWork {
+  created: Array<EventLike & { id: string }>;
+  changed: Array<EventLike & { id: string }>;
+  cancelled: Array<EventLike & { id: string }>;
+}
+
+/** Titles listed per section; the rest are counted. */
+export const IMPORT_SUMMARY_LIST_LIMIT = 50;
+
+/** One email for everything an import run left in the review queue. */
+export function importSummaryForAdmins(sourceName: string, work: ImportReviewWork): EmailContent {
+  const total = work.created.length + work.changed.length + work.cancelled.length;
+  const sections: Array<[string, Array<EventLike & { id: string }>]> = [
+    ['New', work.created],
+    ['Changed, waiting for review', work.changed],
+    ['Cancelled by the source', work.cancelled],
+  ];
+  const shown = sections.flatMap(([, events]) => events.slice(0, IMPORT_SUMMARY_LIST_LIMIT));
+  const blocks: Block[] = [
+    { type: 'p', text: `An import from ${sourceName} left ${total === 1 ? '1 event' : `${total} events`} to check.` },
+  ];
+  for (const [heading, events] of sections) {
+    if (!events.length) continue;
+    blocks.push({ type: 'h2', text: `${heading} (${events.length})` });
+    blocks.push({
+      type: 'list',
+      items: events.slice(0, IMPORT_SUMMARY_LIST_LIMIT).map((e) => ({
+        text: e.title,
+        href: url(`/admin/events/${e.id}`),
+        detail: whenText(e),
+        lang: e.lang,
+      })),
+    });
+    const more = events.length - IMPORT_SUMMARY_LIST_LIMIT;
+    if (more > 0) blocks.push({ type: 'p', text: `And ${more} more.` });
+  }
+  blocks.push(...zoneBlocks(shown.map(whenText)));
+  blocks.push({ type: 'link', text: 'Open the review queue', href: url('/admin') });
+  return renderEmail(
+    `Imports: ${total === 1 ? '1 event' : `${total} events`} to check from ${sourceName}`,
+    'Imported events are waiting for review',
+    blocks,
+  );
+}
+
 export function eventApproved(e: EventLike): EmailContent {
   return renderEmail(`Your event is published: ${e.title}`, 'Your event is published', [
     { type: 'p', text: ['"', titleOf(e), '" is now on calenda11y.'] },

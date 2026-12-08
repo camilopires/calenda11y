@@ -437,3 +437,234 @@ describe('review regressions: imports', () => {
     expect(after.title).toBe('Edited by admin');
   });
 });
+
+describe('emailing admins about imported events', () => {
+  const admins = async () => ['first-admin@example.org', 'second-admin@example.org'];
+  const failingAdmins = async (): Promise<string[]> => {
+    throw new Error('auth is down');
+  };
+
+  const summaries = async (sourceId: string) => {
+    const runs = (await db.from('import_runs').select('id').eq('source_id', sourceId)).data!.map((r) => r.id);
+    const rows = await Promise.all(
+      runs.map(
+        async (id) =>
+          (
+            await db
+              .from('email_outbox')
+              .select('to_email,subject,text_body,dedupe_key')
+              .eq('kind', 'admin_import_summary')
+              .like('dedupe_key', `import:${id}:%`)
+          ).data!,
+      ),
+    );
+    return rows.flat();
+  };
+  const due = async (sourceId: string) =>
+    (await db.from('events').select('source_uid').eq('source_id', sourceId).eq('review_notice_due', true)).data!.map(
+      (e) => e.source_uid,
+    );
+
+  afterAll(async () => {
+    const runs = (await db.from('import_runs').select('id').in('source_id', sources)).data ?? [];
+    for (const r of runs) await db.from('email_outbox').delete().like('dedupe_key', `import:${r.id}:%`);
+  });
+
+  it('sends each admin one summary of new events, and nothing when nothing changed', async () => {
+    const source = await makeSource();
+    const feed = calendar(
+      vevent('n1', 'First new', '20270801T100000Z'),
+      vevent('n2', 'Second new', '20270802T100000Z'),
+    );
+    await runImport(source, later(), ctxFor([feed]), { admins });
+    const sent = await summaries(source.id);
+    expect(sent.map((s) => s.to_email).sort()).toEqual(['first-admin@example.org', 'second-admin@example.org']);
+    expect(sent[0]!.subject).toBe(`Imports: 2 events to check from ${source.name}`);
+    expect(sent[0]!.text_body).toContain('New (2)');
+    expect(sent[0]!.text_body).toContain('First new');
+    expect(sent[0]!.text_body).toContain('Second new');
+    expect(await due(source.id)).toEqual([]);
+
+    await runImport(source, later(), ctxFor([feed]), { admins });
+    expect(await summaries(source.id)).toHaveLength(2);
+  });
+
+  it('reports changes to published events and cancellations, but not a change back to what is published', async () => {
+    const source = await makeSource();
+    await runImport(
+      source,
+      later(),
+      ctxFor([
+        calendar(
+          vevent('c1', 'Will change', '20270901T100000Z'),
+          vevent('c2', 'Will cancel', '20270902T100000Z'),
+          vevent('c3', 'Pending cancel', '20270903T100000Z'),
+        ),
+      ]),
+      { admins },
+    );
+    const events = await eventsOf(source.id);
+    await db
+      .from('events')
+      .update({ status: 'approved' })
+      .in(
+        'id',
+        events.filter((e) => e.source_uid !== 'c3').map((e) => e.id),
+      );
+
+    await runImport(
+      source,
+      later(),
+      ctxFor([
+        calendar(
+          vevent('c1', 'Changed title', '20270901T100000Z'),
+          vevent('c2', 'Will cancel', '20270902T100000Z', ['STATUS:CANCELLED']),
+          vevent('c3', 'Pending cancel', '20270903T100000Z', ['STATUS:CANCELLED']),
+        ),
+      ]),
+      { admins },
+    );
+    const second = (await summaries(source.id)).filter((s) => s.to_email === 'first-admin@example.org');
+    expect(second).toHaveLength(2);
+    const body = second.find((s) => s.text_body.includes('Changed, waiting for review'))!.text_body;
+    expect(body).toMatch(/Changed, waiting for review \(1\)[\s\S]*Will change/);
+    expect(body).toMatch(/Cancelled by the source \(2\)[\s\S]*Will cancel[\s\S]*Pending cancel/);
+    expect(body).not.toContain('New (');
+
+    // The source puts the title back: nothing is left to review, so no email.
+    await runImport(
+      source,
+      later(),
+      ctxFor([
+        calendar(
+          vevent('c1', 'Will change', '20270901T100000Z'),
+          vevent('c2', 'Will cancel', '20270902T100000Z', ['STATUS:CANCELLED']),
+          vevent('c3', 'Pending cancel', '20270903T100000Z', ['STATUS:CANCELLED']),
+        ),
+      ]),
+      { admins },
+    );
+    expect((await summaries(source.id)).filter((s) => s.to_email === 'first-admin@example.org')).toHaveLength(2);
+  });
+
+  it('keeps the work for the next run when the admin lookup fails, and skips what was dealt with meanwhile', async () => {
+    const source = await makeSource();
+    const feed = calendar(
+      vevent('k1', 'Kept for later', '20271001T100000Z'),
+      vevent('k2', 'Approved meanwhile', '20271002T100000Z'),
+    );
+    const r = await runImport(source, later(), ctxFor([feed]), { admins: failingAdmins });
+    expect(r).toMatchObject({ finished: true, ok: true });
+    expect(await summaries(source.id)).toEqual([]);
+    expect((await due(source.id)).sort()).toEqual(['k1', 'k2']);
+
+    // A run that fails sends nothing either.
+    const failed = await runImport(
+      source,
+      later(),
+      { now: new Date(), env: {}, fetchText: async () => ({ status: 500, contentType: 'text/plain', body: '' }) },
+      { admins },
+    );
+    expect(failed.ok).toBe(false);
+    expect(await summaries(source.id)).toEqual([]);
+
+    const k2 = (await eventsOf(source.id)).find((e) => e.source_uid === 'k2')!;
+    await db.from('events').update({ status: 'approved' }).eq('id', k2.id);
+    await runImport(source, later(), ctxFor([feed]), { admins });
+    const sent = (await summaries(source.id)).filter((s) => s.to_email === 'first-admin@example.org');
+    expect(sent).toHaveLength(1);
+    expect(sent[0]!.text_body).toContain('Kept for later');
+    expect(sent[0]!.text_body).not.toContain('Approved meanwhile');
+    expect(await due(source.id)).toEqual([]);
+  });
+
+  it('a completion that is refused queues no email', async () => {
+    const source = await makeSource();
+    await runImport(source, later(), ctxFor([calendar(vevent('x1', 'Done', '20271101T100000Z'))]), { admins });
+    const run = (await db.from('import_runs').select('id').eq('source_id', source.id).single()).data!;
+    const { error } = await db.rpc('complete_import_run', {
+      p_run_id: run.id,
+      p_counts: {},
+      p_skipped: [],
+      p_emails: [
+        {
+          kind: 'admin_import_summary',
+          dedupe_key: `import:${run.id}:admin:refused`,
+          to_email: 'first-admin@example.org',
+          subject: 'S',
+          html: 'H',
+          text_body: 'T',
+        },
+      ],
+      p_notified: [],
+    });
+    expect(error?.message).toBe('run_not_processing');
+    expect(
+      (await db.from('email_outbox').select('id').eq('dedupe_key', `import:${run.id}:admin:refused`)).data,
+    ).toEqual([]);
+  });
+  it('keeps the work marked when there is no admin to tell', async () => {
+    const source = await makeSource();
+    await runImport(source, later(), ctxFor([calendar(vevent('z1', 'Nobody told', '20271201T100000Z'))]), {
+      admins: async () => [],
+    });
+    expect(await due(source.id)).toEqual(['z1']);
+    await runImport(source, later(), ctxFor([calendar(vevent('z1', 'Nobody told', '20271201T100000Z'))]), { admins });
+    expect((await summaries(source.id)).some((s) => s.text_body.includes('Nobody told'))).toBe(true);
+    expect(await due(source.id)).toEqual([]);
+  });
+
+  it('reports source changes to an event an admin cancelled, which is still public', async () => {
+    const source = await makeSource();
+    await runImport(source, later(), ctxFor([calendar(vevent('d1', 'Called off', '20271210T100000Z'))]), { admins });
+    const [d1] = await eventsOf(source.id);
+    await db.from('events').update({ status: 'approved' }).eq('id', d1!.id);
+    await db.from('events').update({ status: 'cancelled' }).eq('id', d1!.id);
+    await runImport(source, later(), ctxFor([calendar(vevent('d1', 'Called off, renamed', '20271210T100000Z'))]), {
+      admins,
+    });
+    const bodies = (await summaries(source.id)).map((s) => s.text_body);
+    expect(bodies.some((b) => /Changed, waiting for review \(1\)[\s\S]*Called off/.test(b))).toBe(true);
+  });
+
+  it('completing a run is all or nothing, emails included', async () => {
+    const source = await makeSource();
+    await runImport(source, later(), ctxFor([calendar(vevent('a1', 'Atomic', '20271220T100000Z'))]), {
+      admins: async () => [],
+    });
+    const [a1] = await eventsOf(source.id);
+    const run = (
+      await db.from('import_runs').insert({ source_id: source.id, status: 'processing' }).select('id').single()
+    ).data!;
+    const { error } = await db.rpc('complete_import_run', {
+      p_run_id: run.id,
+      p_counts: {},
+      p_skipped: [],
+      p_emails: [
+        {
+          kind: 'admin_import_summary',
+          dedupe_key: `import:${run.id}:admin:ok`,
+          to_email: 'a@example.org',
+          subject: 'S',
+          html: 'H',
+          text_body: 'T',
+        },
+        // No address: the insert fails, and so must everything else.
+        {
+          kind: 'admin_import_summary',
+          dedupe_key: `import:${run.id}:admin:bad`,
+          to_email: null,
+          subject: 'S',
+          html: 'H',
+          text_body: 'T',
+        },
+      ],
+      p_notified: [a1!.id],
+    });
+    expect(error).not.toBeNull();
+    expect((await db.from('import_runs').select('status').eq('id', run.id).single()).data!.status).toBe('processing');
+    expect((await db.from('email_outbox').select('id').like('dedupe_key', `import:${run.id}:%`)).data).toEqual([]);
+    expect(await due(source.id)).toEqual(['a1']);
+    await db.from('import_runs').update({ status: 'failed' }).eq('id', run.id);
+  });
+});

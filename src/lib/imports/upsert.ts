@@ -10,6 +10,9 @@
  *
  * Changes are detected against what the source said last time
  * (source_snapshot), so an admin's own edits aren't reported as changes.
+ *
+ * Anything that gives a person something to review also sets
+ * review_notice_due, in the same write, for the admins' email (notify.ts).
  */
 import { db } from '../db.ts';
 import { newSlug } from '../forms/event.ts';
@@ -109,6 +112,7 @@ export async function upsertImported(sourceId: string, type: SourceType, item: I
           source_id: sourceId,
           source_uid: item.source_uid,
           source_snapshot: item.fields,
+          review_notice_due: true,
         })
         .select('id')
         .single();
@@ -141,8 +145,7 @@ export async function upsertImported(sourceId: string, type: SourceType, item: I
       update = {
         ...sourceChanges,
         source_snapshot: item.fields,
-        ...(item.cancelled &&
-          !existing.flags.includes('cancel_requested') && { flags: addFlag(existing.flags, 'cancel_requested') }),
+        ...(newlyCancelled && { flags: addFlag(existing.flags, 'cancel_requested'), review_notice_due: true }),
       };
       outcome = 'updated';
     } else {
@@ -160,6 +163,7 @@ export async function upsertImported(sourceId: string, type: SourceType, item: I
         pending_changes: Object.keys(changes).length ? changes : null,
         flags,
         source_snapshot: item.fields,
+        ...((Object.keys(changes).length > 0 || newlyCancelled) && { review_notice_due: true }),
       };
       outcome = 'changed';
     }

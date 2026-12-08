@@ -9,12 +9,15 @@
  * where it stopped. Events are only marked missing after a complete run, so
  * a failed page can never make events look deleted.
  */
+import { adminEmails } from '../admin/admins.ts';
 import { db } from '../db.ts';
+import { sendNow } from '../email/outbox.ts';
 import { env } from '../env.ts';
 import { ServiceError, unwrap, unwrapMaybe } from '../result.ts';
 import { ADAPTERS } from './adapters.ts';
 import { safeFetch } from './fetch.ts';
 import { normalise } from './normalise.ts';
+import { reviewNotices, type ReviewNotices } from './notify.ts';
 import {
   IMPORT_LIMITS,
   SourceUnavailable,
@@ -85,12 +88,19 @@ const bump = (counts: Record<string, number>, key: string, by = 1) => {
   counts[key] = (counts[key] ?? 0) + by;
 };
 
+export interface RunDeps {
+  /** Who to email about review work. Strict: one failed lookup leaves the email for the next run. */
+  admins?: () => Promise<string[]>;
+}
+
 export async function runImport(
   source: ImportSource,
   deadline: number,
   ctx: AdapterContext = defaultContext(),
+  { admins = () => adminEmails({ strict: true }) }: RunDeps = {},
 ): Promise<RunResult> {
   const run = await openRun(source.id);
+  let emailsQueued = false;
   const counts = { ...run.counts };
   const skipped = [...run.skipped];
   let status = run.status;
@@ -164,16 +174,27 @@ export async function runImport(
         'reading staged items',
       ) as Array<{ source_uid: string; payload: ImportedEvent }>;
       if (!batch.length) {
-        // Completing the run and flagging missing events happen in one transaction.
+        let notices: ReviewNotices = { emails: [], notified: [] };
+        try {
+          notices = await reviewNotices(source, run.id, admins);
+        } catch (err) {
+          // The events keep review_notice_due, so the next run sends this email.
+          console.error(`[import] couldn't prepare the admins' email for ${source.id}; the next run will send it`, err);
+        }
+        // Completing the run, flagging missing events and queueing the
+        // admins' email happen in one transaction.
         const missing = unwrap(
           await db().rpc('complete_import_run', {
             p_run_id: run.id,
             p_counts: counts,
             p_skipped: skipped.slice(0, MAX_STORED_SKIPS),
+            p_emails: notices.emails,
+            p_notified: notices.notified,
           }),
           'supabase',
           'completing run',
         ) as number;
+        emailsQueued = notices.emails.length > 0;
         status = 'complete';
         bump(counts, 'missing_from_source', missing);
         break;
@@ -224,5 +245,13 @@ export async function runImport(
     .eq('id', source.id)
     .select('id');
   if (saved.error) throw new ServiceError('supabase', `recording source success: ${saved.error.message}`);
+  if (emailsQueued) {
+    try {
+      await sendNow(`import:${run.id}:`);
+    } catch (err) {
+      // The emails stay queued and the scheduled sender retries them.
+      console.error("[import] sending the admins' email now failed; it will be retried", err);
+    }
+  }
   return { finished: true, ok: true, counts };
 }

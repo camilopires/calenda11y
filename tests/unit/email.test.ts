@@ -153,3 +153,67 @@ describe('email link targets (WCAG 2.5.5)', () => {
     for (const a of links) expect(a).toMatch(/min-width:44px;min-height:44px/);
   });
 });
+
+import { importSummaryForAdmins } from '../../src/lib/email/templates.ts';
+import { importSummaryKey } from '../../src/lib/imports/notify.ts';
+
+describe('the import summary for admins', () => {
+  const ev = (n: number, extra: Record<string, unknown> = {}) => ({
+    id: `id-${n}`,
+    title: `Event ${n}`,
+    slug: `event-${n}`,
+    all_day: false,
+    starts_at: '2027-03-10T10:00:00Z',
+    ends_at: '2027-03-10T11:00:00Z',
+    local_start_date: '2027-03-10',
+    local_end_date: '2027-03-10',
+    timezone: 'UTC',
+    ...extra,
+  });
+
+  it('lists each kind of review work with links, and leaves out empty sections', () => {
+    const e = importSummaryForAdmins('Abilities', { created: [ev(1), ev(2)], changed: [ev(3)], cancelled: [] });
+    expect(e.subject).toBe('Imports: 3 events to check from Abilities');
+    expect(e.html).toContain('<h2');
+    expect(e.text).toContain('New (2)');
+    expect(e.text).toContain('Changed, waiting for review (1)');
+    expect(e.text).not.toContain('Cancelled by the source');
+    expect(e.text).toContain('- Event 1');
+    expect(e.html).toMatch(/href="[^"]*\/admin\/events\/id-3"/);
+    expect(e.text).toMatch(/\/admin\/events\/id-3\n/);
+    expect(e.text).toMatch(/Open the review queue: \S+\/admin\n/);
+    expect(e.text).toContain('UTC means Coordinated Universal Time');
+  });
+
+  it('says one event, not one events', () => {
+    const e = importSummaryForAdmins('Feed', { created: [], changed: [], cancelled: [ev(1)] });
+    expect(e.subject).toBe('Imports: 1 event to check from Feed');
+    expect(e.text).toContain('Cancelled by the source (1)');
+  });
+
+  it('lists at most 50 per section and says how many more there are', () => {
+    const many = Array.from({ length: 51 }, (_, i) => ev(i));
+    const e = importSummaryForAdmins('Big', { created: many, changed: [], cancelled: [] });
+    expect(e.text).toContain('New (51)');
+    expect(e.text).toContain('Event 49');
+    expect(e.text).not.toContain('Event 50\n');
+    expect(e.text).toContain('And 1 more.');
+  });
+
+  it('marks a title in another language', () => {
+    const e = importSummaryForAdmins('Feed', {
+      created: [ev(1, { title: 'Encontro', lang: 'pt' })],
+      changed: [],
+      cancelled: [],
+    });
+    expect(e.html).toMatch(/<a lang="pt" href="[^"]*\/admin\/events\/id-1"/);
+  });
+
+  it('keeps the dedupe key short, whatever the address', () => {
+    const long = `${'a'.repeat(300)}@example.org`;
+    const key = importSummaryKey('6f1c2d0e-0000-4000-8000-000000000000', long);
+    expect(key.length).toBeLessThan(100);
+    expect(key).toMatch(/^import:6f1c2d0e-0000-4000-8000-000000000000:admin:[0-9a-f]{16}$/);
+    expect(importSummaryKey('r', 'A@Example.org')).toBe(importSummaryKey('r', 'a@example.org'));
+  });
+});
