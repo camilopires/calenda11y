@@ -174,11 +174,11 @@ export async function runImport(
         'reading staged items',
       ) as Array<{ source_uid: string; payload: ImportedEvent }>;
       if (!batch.length) {
-        let notices: ReviewNotices = { emails: [], notified: [] };
+        let notices: ReviewNotices = { emails: [], notified: [], missingNotified: [] };
         try {
           notices = await reviewNotices(source, run.id, admins);
         } catch (err) {
-          // The events keep review_notice_due, so the next run sends this email.
+          // The events keep their notice marks, so the next run sends this email.
           console.error(`[import] couldn't prepare the admins' email for ${source.id}; the next run will send it`, err);
         }
         // Completing the run, flagging missing events and queueing the
@@ -190,6 +190,7 @@ export async function runImport(
             p_skipped: skipped.slice(0, MAX_STORED_SKIPS),
             p_emails: notices.emails,
             p_notified: notices.notified,
+            p_missing_notified: notices.missingNotified,
           }),
           'supabase',
           'completing run',

@@ -667,4 +667,69 @@ describe('emailing admins about imported events', () => {
     expect(await due(source.id)).toEqual(['a1']);
     await db.from('import_runs').update({ status: 'failed' }).eq('id', run.id);
   });
+
+  it('lists events the source stopped listing in the next summary, unless they came back', async () => {
+    const source = await makeSource();
+    const all = calendar(
+      vevent('m1', 'Will vanish', '20271001T100000Z'),
+      vevent('m2', 'Vanishes and returns', '20271002T100000Z'),
+    );
+    await runImport(source, later(), ctxFor([all]), { admins });
+    await db
+      .from('events')
+      .update({ status: 'approved' })
+      .in(
+        'id',
+        (await eventsOf(source.id)).map((e) => e.id),
+      );
+    const missingDue = async () =>
+      (
+        await db.from('events').select('source_uid').eq('source_id', source.id).eq('missing_notice_due', true)
+      ).data!.map((e) => e.source_uid);
+
+    const other = vevent('m3', 'Stays', '20271003T100000Z');
+    // Both vanish: flagged as the run completes, after its email was written.
+    await runImport(source, later(), ctxFor([calendar(other)]), { admins });
+    expect((await missingDue()).sort()).toEqual(['m1', 'm2']);
+
+    // m2 comes back: only m1 is listed.
+    await runImport(
+      source,
+      later(),
+      ctxFor([calendar(other, vevent('m2', 'Vanishes and returns', '20271002T100000Z'))]),
+      { admins },
+    );
+    const sent = (await summaries(source.id)).filter(
+      (s) => s.to_email === 'first-admin@example.org' && s.text_body.includes('No longer listed'),
+    );
+    expect(sent).toHaveLength(1);
+    expect(sent[0]!.subject).toBe(`Imports: 1 event to check from ${source.name}`);
+    expect(sent[0]!.text_body).toMatch(/No longer listed by the source \(1\)[\s\S]*Will vanish/);
+    expect(sent[0]!.text_body).not.toContain('Vanishes and returns');
+    expect(await missingDue()).toEqual([]);
+  });
+
+  it('leaves missing events for the new code when the old code completes a run', async () => {
+    const source = await makeSource();
+    await runImport(source, later(), ctxFor([calendar(vevent('o1', 'Old code', '20271101T100000Z'))]), { admins });
+    const [ev] = await eventsOf(source.id);
+    await db.from('events').update({ status: 'approved' }).eq('id', ev!.id);
+    const { data: run } = await db
+      .from('import_runs')
+      .insert({ source_id: source.id, status: 'processing' })
+      .select('id')
+      .single();
+    // As the code deployed before this change calls it: no p_missing_notified, and this event in p_notified.
+    const { error } = await db.rpc('complete_import_run', {
+      p_run_id: run!.id,
+      p_counts: {},
+      p_skipped: [],
+      p_emails: [],
+      p_notified: [ev!.id],
+    });
+    expect(error).toBeNull();
+    const row = (await db.from('events').select('flags, missing_notice_due').eq('id', ev!.id).single()).data!;
+    expect(row.flags).toContain('missing_from_source');
+    expect(row.missing_notice_due).toBe(true);
+  });
 });

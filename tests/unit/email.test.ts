@@ -172,7 +172,12 @@ describe('the import summary for admins', () => {
   });
 
   it('lists each kind of review work with links, and leaves out empty sections', () => {
-    const e = importSummaryForAdmins('Abilities', { created: [ev(1), ev(2)], changed: [ev(3)], cancelled: [] });
+    const e = importSummaryForAdmins('Abilities', {
+      created: [ev(1), ev(2)],
+      changed: [ev(3)],
+      cancelled: [],
+      missing: [],
+    });
     expect(e.subject).toBe('Imports: 3 events to check from Abilities');
     expect(e.html).toContain('<h2');
     expect(e.text).toContain('New (2)');
@@ -186,14 +191,14 @@ describe('the import summary for admins', () => {
   });
 
   it('says one event, not one events', () => {
-    const e = importSummaryForAdmins('Feed', { created: [], changed: [], cancelled: [ev(1)] });
+    const e = importSummaryForAdmins('Feed', { created: [], changed: [], cancelled: [ev(1)], missing: [] });
     expect(e.subject).toBe('Imports: 1 event to check from Feed');
     expect(e.text).toContain('Cancelled by the source (1)');
   });
 
   it('lists at most 50 per section and says how many more there are', () => {
     const many = Array.from({ length: 51 }, (_, i) => ev(i));
-    const e = importSummaryForAdmins('Big', { created: many, changed: [], cancelled: [] });
+    const e = importSummaryForAdmins('Big', { created: many, changed: [], cancelled: [], missing: [] });
     expect(e.text).toContain('New (51)');
     expect(e.text).toContain('Event 49');
     expect(e.text).not.toContain('Event 50\n');
@@ -205,8 +210,17 @@ describe('the import summary for admins', () => {
       created: [ev(1, { title: 'Encontro', lang: 'pt' })],
       changed: [],
       cancelled: [],
+      missing: [],
     });
     expect(e.html).toMatch(/<a lang="pt" href="[^"]*\/admin\/events\/id-1"/);
+  });
+
+  it('lists published events the source stopped listing, and counts them', () => {
+    const e = importSummaryForAdmins('Feed', { created: [ev(1)], changed: [], cancelled: [], missing: [ev(2)] });
+    expect(e.subject).toBe('Imports: 2 events to check from Feed');
+    expect(e.text).toContain('No longer listed by the source (1)');
+    expect(e.text).toContain('These may have been cancelled or moved.');
+    expect(e.html).toMatch(/href="[^"]*\/admin\/events\/id-2"/);
   });
 
   it('keeps the dedupe key short, whatever the address', () => {

@@ -59,6 +59,8 @@ export interface ImportReviewWork {
   created: Array<EventLike & { id: string }>;
   changed: Array<EventLike & { id: string }>;
   cancelled: Array<EventLike & { id: string }>;
+  /** Published events the source no longer lists. */
+  missing: Array<EventLike & { id: string }>;
 }
 
 /** Titles listed per section; the rest are counted. */
@@ -66,19 +68,25 @@ export const IMPORT_SUMMARY_LIST_LIMIT = 50;
 
 /** One email for everything an import run left in the review queue. */
 export function importSummaryForAdmins(sourceName: string, work: ImportReviewWork): EmailContent {
-  const total = work.created.length + work.changed.length + work.cancelled.length;
-  const sections: Array<[string, Array<EventLike & { id: string }>]> = [
+  const total = work.created.length + work.changed.length + work.cancelled.length + work.missing.length;
+  const sections: Array<[string, Array<EventLike & { id: string }>, string?]> = [
     ['New', work.created],
     ['Changed, waiting for review', work.changed],
     ['Cancelled by the source', work.cancelled],
+    [
+      'No longer listed by the source',
+      work.missing,
+      'These may have been cancelled or moved. They are still on the calendar until you change them.',
+    ],
   ];
   const shown = sections.flatMap(([, events]) => events.slice(0, IMPORT_SUMMARY_LIST_LIMIT));
   const blocks: Block[] = [
     { type: 'p', text: `An import from ${sourceName} left ${total === 1 ? '1 event' : `${total} events`} to check.` },
   ];
-  for (const [heading, events] of sections) {
+  for (const [heading, events, note] of sections) {
     if (!events.length) continue;
     blocks.push({ type: 'h2', text: `${heading} (${events.length})` });
+    if (note) blocks.push({ type: 'p', text: note });
     blocks.push({
       type: 'list',
       items: events.slice(0, IMPORT_SUMMARY_LIST_LIMIT).map((e) => ({
