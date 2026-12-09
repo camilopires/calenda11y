@@ -84,6 +84,36 @@ test.describe('admin', () => {
     ).toBe(true);
   });
 
+  test('an edit to a published event can be emailed to the person who added it', async ({ page }) => {
+    const title = `Edit and tell ${uniq()}`;
+    const id = await submitEvent(page, title);
+    await signIn(page, await ensureAdmin(), `/admin/events/${id}`);
+    // Not before it's published: nothing of theirs has gone live yet.
+    await expect(page.getByRole('checkbox', { name: 'Email them about these changes' })).toHaveCount(0);
+    await page.getByRole('button', { name: 'Publish' }).click();
+    await expect(page.getByText('Event published.')).toBeVisible();
+
+    await page.goto(`/admin/events/${id}`);
+    const box = page.getByRole('checkbox', { name: 'Email them about these changes' });
+    await expect(box).not.toBeChecked();
+    await expectNoAxeViolations(page, 'admin event with notify checkbox');
+    await page.getByLabel('Start time').fill('11:00');
+    await box.check();
+    await page.getByRole('button', { name: 'Save changes' }).click();
+    await expect(page.getByText('Saved. We emailed the person who added it about the changes.')).toBeVisible();
+    await expect
+      .poll(() => sentEmails().find((m) => m.subject === `We updated your event: ${title}`))
+      .toMatchObject({ to: 'submitter@example.test', text: expect.stringContaining('We changed: When.') });
+  });
+
+  test('an imported event has no one to email about an edit', async ({ page }) => {
+    const id = await insertPendingEvent(`Imported ${uniq()}`, { types: ['talk'], flags: [] });
+    await service().from('events').update({ status: 'approved', approved_at: new Date().toISOString() }).eq('id', id);
+    await signIn(page, await ensureAdmin(), `/admin/events/${id}`);
+    await expect(page.getByRole('heading', { name: 'Edit details' })).toBeVisible();
+    await expect(page.getByRole('checkbox', { name: 'Email them about these changes' })).toHaveCount(0);
+  });
+
   test('the edit form shows times and place only when the event has them', async ({ page }) => {
     const allDay = await insertPendingEvent(`All day online ${uniq()}`, {
       all_day: true,

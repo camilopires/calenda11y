@@ -1,6 +1,7 @@
 ---
 import AdminLayout from '../../../layouts/AdminLayout.astro';
 import Abbreviated from '../../../components/Abbreviated.astro';
+import ChoiceGroup from '../../../components/ChoiceGroup.astro';
 import ErrorSummary from '../../../components/ErrorSummary.astro';
 import EventFields from '../../../components/EventFields.astro';
 import Field from '../../../components/Field.astro';
@@ -8,10 +9,12 @@ import { requireAdmin, takeDraft } from '../../../lib/admin/auth';
 import {
   NeedsTypeError,
   VersionConflict,
+  canNotifyEdit,
   getAdminEvent,
   moderate,
   relocate,
   saveEvent,
+  saveEventAndNotify,
   type ModerationAction,
 } from '../../../lib/admin/events';
 import { acceptPendingChanges, discardPendingChanges } from '../../../lib/imports/upsert';
@@ -35,6 +38,8 @@ let rejectReason = '';
 let restored = false;
 let restoredStep = '';
 const saved = Astro.url.searchParams.get('saved') === '1';
+const emailed = Astro.url.searchParams.get('emailed');
+let notifySubmitter = false;
 
 const done: Record<ModerationAction, string> = {
   approve: 'approved',
@@ -60,16 +65,25 @@ if (form) {
       // Put back what the admin was doing: an edit, or a rejection with its reason.
       // Nothing is saved until they choose to again.
       version = Number.isInteger(sentVersion) && sentVersion > 0 ? sentVersion : version;
-      if (step === 'save') values = readEventForm(form);
-      else if (step === 'reject') {
+      if (step === 'save') {
+        values = readEventForm(form);
+        notifySubmitter = form.get('notify_submitter') === 'yes';
+      } else if (step === 'reject') {
         view = 'reject';
         rejectReason = String(form.get('reason') ?? '');
       }
     } else if (step === 'save') {
       values = readEventForm(form);
+      notifySubmitter = form.get('notify_submitter') === 'yes';
       const result = validateEvent(values, { now: new Date(), allowPast: true });
       if (!result.ok) errors = result.errors;
-      else {
+      else if (notifySubmitter && canNotifyEdit(detail)) {
+        const outcome = await saveEventAndNotify(detail, sentVersion, result.record);
+        return Astro.redirect(
+          `/admin/events/${detail.event.id}?saved=1&emailed=${outcome === 'emailed' ? 'yes' : 'unchanged'}`,
+          303,
+        );
+      } else {
         await saveEvent(detail.event.id, sentVersion, result.record);
         return Astro.redirect(`/admin/events/${detail.event.id}?saved=1`, 303);
       }
@@ -215,7 +229,13 @@ const STATUS: Record<string, string> = {
       />
       {saved && (
         <div class="notice notice--success" role="status" tabindex="-1" data-focus-on-load>
-          <p>Saved.</p>
+          <p>
+            {emailed === 'yes'
+              ? 'Saved. We emailed the person who added it about the changes.'
+              : emailed === 'unchanged'
+                ? 'Saved. Nothing changed, so we did not email the person who added it.'
+                : 'Saved.'}
+          </p>
         </div>
       )}
       {restoredStep === 'save' && (
@@ -390,6 +410,21 @@ const STATUS: Record<string, string> = {
         <form method="post" class="flow" novalidate>
           <input type="hidden" name="version" value={version} />
           <EventFields values={values} errors={errors} />
+          {canNotifyEdit(detail) && (
+            <ChoiceGroup
+              name="notify_submitter"
+              legend="Tell the person who added it"
+              type="checkbox"
+              value={notifySubmitter ? ['yes'] : []}
+              options={[
+                {
+                  value: 'yes',
+                  label: 'Email them about these changes',
+                  hint: 'We tell them which parts changed, like "When" or "Where".',
+                },
+              ]}
+            />
+          )}
           <div class="button-row">
             <button type="submit" name="step" value="save">
               Save changes

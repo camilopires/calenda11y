@@ -117,6 +117,51 @@ export function eventRejected(e: EventLike, reason: string): EmailContent {
   ]);
 }
 
+/** The event as the person who added it knows it. */
+interface TheirEvent {
+  title: string;
+  slug: string;
+  lang?: string | null;
+}
+
+export function eventCancelled(e: TheirEvent): EmailContent {
+  return renderEmail(`Your event is marked as cancelled: ${e.title}`, 'Your event is marked as cancelled', [
+    {
+      type: 'p',
+      text: ['We have marked "', titleOf(e), '" as cancelled. It stays on calenda11y with a label saying so.'],
+    },
+    { type: 'link', text: 'See your event', href: url(`/events/${e.slug}`) },
+    { type: 'p', text: 'If it is not cancelled, reply to this email and we will put it right.' },
+  ]);
+}
+
+export function eventUnpublished(e: TheirEvent): EmailContent {
+  return renderEmail(`Your event is no longer on calenda11y: ${e.title}`, 'Your event is off the calendar for now', [
+    { type: 'p', text: ['We have taken "', titleOf(e), '" off the calendar while we check some details.'] },
+    { type: 'p', text: 'We will email you if we publish it again. You can also reply to this email.' },
+  ]);
+}
+
+export function eventRepublished(e: TheirEvent): EmailContent {
+  return renderEmail(`Your event is published again: ${e.title}`, 'Your event is published again', [
+    { type: 'p', text: ['"', titleOf(e), '" is back on calenda11y.'] },
+    { type: 'link', text: 'See your event', href: url(`/events/${e.slug}`) },
+  ]);
+}
+
+/** An admin's edit. `sections` names the parts of the form that changed, or null if we can't tell. */
+export function eventUpdated(e: TheirEvent, sections: string[] | null): EmailContent {
+  return renderEmail(`We updated your event: ${e.title}`, 'We updated your event', [
+    { type: 'p', text: ['We made some changes to "', titleOf(e), '".'] },
+    {
+      type: 'p',
+      text: sections?.length ? `We changed: ${sections.join(', ')}.` : 'We changed some of its details.',
+    },
+    { type: 'link', text: 'See your event', href: url(`/events/${e.slug}`) },
+    { type: 'p', text: 'If anything is wrong, reply to this email.' },
+  ]);
+}
+
 export function reportForAdmins(
   e: { id: string; title: string; lang?: string | null },
   reason: string,

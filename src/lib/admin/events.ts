@@ -1,7 +1,15 @@
 /** Admin reads and writes for events. Callers must have passed requireAdmin(). */
 import { db } from '../db.ts';
 import { queued, sendNow } from '../email/outbox.ts';
-import { eventApproved, eventRejected } from '../email/templates.ts';
+import {
+  eventApproved,
+  eventCancelled,
+  eventRejected,
+  eventRepublished,
+  eventUnpublished,
+  eventUpdated,
+} from '../email/templates.ts';
+import { changedSections, previousRecord } from './changes.ts';
 import type { EventRecord } from '../forms/event.ts';
 import { ServiceError, unwrap, unwrapMaybe } from '../result.ts';
 
@@ -167,6 +175,56 @@ export async function saveEvent(id: string, version: number, record: EventRecord
   return row;
 }
 
+/** Whether an edit can be emailed to the person who added the event: they gave an address, and it was published. */
+export function canNotifyEdit(detail: EventDetail): boolean {
+  return !!detail.submitter?.email && !!detail.event.approved_at;
+}
+
+/**
+ * Saves an admin's edit and emails the person who added the event about it,
+ * in one transaction. With nothing changed it just saves, and says so.
+ * Throws VersionConflict if the event changed since `version` was read.
+ */
+export async function saveEventAndNotify(
+  detail: EventDetail,
+  version: number,
+  record: EventRecord,
+  now = new Date(),
+): Promise<'emailed' | 'unchanged'> {
+  const to = detail.submitter?.email;
+  if (!to || !canNotifyEdit(detail)) throw new Error('This event has no one to email about an edit');
+  const changes = changedSections(previousRecord(detail.event, now), record);
+  if (changes.kind === 'unchanged') {
+    await saveEvent(detail.event.id, version, record);
+    return 'unchanged';
+  }
+  const e = detail.event;
+  const newVersion = version + 1;
+  const email = queued(
+    'event_updated',
+    `edit:${e.id}:${newVersion}`,
+    to,
+    eventUpdated(
+      { title: record.title, slug: e.slug, lang: record.lang },
+      changes.kind === 'sections' ? changes.list : null,
+    ),
+  );
+  const { data, error } = await db().rpc('update_event_with_notice', {
+    p_id: e.id,
+    p_version: version,
+    p_record: record,
+    p_emails: [email],
+  });
+  if (error) throw new ServiceError('supabase', `saving event: ${error.message}`, error.code);
+  if (data === null) throw new VersionConflict();
+  try {
+    await sendNow(`edit:${e.id}:`);
+  } catch (err) {
+    console.error('[admin] sending the edit email now failed; it will be retried', err);
+  }
+  return 'emailed';
+}
+
 export type ModerationAction = 'approve' | 'reject' | 'unpublish' | 'cancel' | 'restore';
 
 const TARGET: Record<ModerationAction, AdminEvent['status']> = {
@@ -188,12 +246,17 @@ export async function moderate(
   if (blockedForType(e, action)) throw new NeedsTypeError();
   const to = detail.submitter?.email;
   const emails = [];
-  // Only email on the first approval, not when an admin republishes.
-  if (action === 'approve' && to && !e.approved_at) {
-    emails.push(queued('event_approved', `moderation:${e.id}:approved`, to, eventApproved(e)));
-  }
-  if (action === 'reject' && to) {
-    emails.push(queued('event_rejected', `moderation:${e.id}:rejected:${version}`, to, eventRejected(e, reason)));
+  if (to) {
+    const key = `moderation:${e.id}:${action}:${version}`;
+    if (action === 'approve' && !e.approved_at)
+      emails.push(queued('event_approved', `moderation:${e.id}:approved`, to, eventApproved(e)));
+    // Published before, then taken off the site: this puts it back.
+    if (action === 'approve' && e.approved_at) emails.push(queued('event_republished', key, to, eventRepublished(e)));
+    if (action === 'restore') emails.push(queued('event_republished', key, to, eventRepublished(e)));
+    if (action === 'cancel') emails.push(queued('event_cancelled', key, to, eventCancelled(e)));
+    if (action === 'unpublish') emails.push(queued('event_unpublished', key, to, eventUnpublished(e)));
+    if (action === 'reject')
+      emails.push(queued('event_rejected', `moderation:${e.id}:rejected:${version}`, to, eventRejected(e, reason)));
   }
   const { data, error } = await db().rpc('moderate_event', {
     p_event_id: e.id,
