@@ -460,7 +460,10 @@ export function sponsorNewForAdmins(s: SponsorshipInfo): EmailContent {
   const what = describeSponsorship(s);
   return renderEmail(`New sponsor: ${what}`, 'Someone has sponsored calenda11y', [
     { type: 'p', text: `A payment has gone through for ${what}.` },
-    { type: 'p', text: 'Their name, website and logo appear on the admin Sponsors page for you to check, once they send them.' },
+    {
+      type: 'p',
+      text: 'Their name, website and logo appear on the admin Sponsors page for you to check, once they send them.',
+    },
     { type: 'link', text: 'See sponsors', href: url('/admin/sponsors') },
   ]);
 }
