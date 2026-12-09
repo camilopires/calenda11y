@@ -4,6 +4,7 @@
  * under a lease, with its id as the provider's idempotency key, so a retry
  * never sends twice.
  */
+import { createHash } from 'node:crypto';
 import { db } from '../db.ts';
 import { unwrap } from '../result.ts';
 import { mailer, MailerError } from '../services/mailer.ts';
@@ -17,6 +18,11 @@ export interface QueuedEmail {
   html: string;
   text_body: string;
   headers?: Record<string, string>;
+}
+
+/** A short, stable stand-in for an address in a dedupe key (keys are limited to 300 characters). */
+export function addressHash(email: string): string {
+  return createHash('sha256').update(email.trim().toLowerCase()).digest('hex').slice(0, 16);
 }
 
 export function queued(

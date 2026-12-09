@@ -205,6 +205,30 @@ export function reportResolved(e: ReportedEvent): EmailContent {
   ]);
 }
 
+/** Site problems for admins, as the admin banner shows them. */
+export function problemsForAdmins(problems: Array<{ message: string; href: string; isNew: boolean }>): EmailContent {
+  const n = problems.length;
+  return renderEmail(
+    `calenda11y: ${n === 1 ? '1 problem needs' : `${n} problems need`} attention`,
+    'Something on calenda11y needs attention',
+    [
+      { type: 'p', text: 'These are the problems the admin pages show now. Each link goes to where to fix it.' },
+      {
+        type: 'list',
+        items: problems.map((p) => ({
+          text: p.message,
+          href: url(p.href),
+          detail: p.isNew ? 'New' : 'Still happening',
+        })),
+      },
+      {
+        type: 'p',
+        text: 'We email again each day while a problem lasts, and when a new one appears. Nothing is sent once they are fixed.',
+      },
+    ],
+  );
+}
+
 // ---------------------------------------------------------------------------
 // Digest emails
 // ---------------------------------------------------------------------------

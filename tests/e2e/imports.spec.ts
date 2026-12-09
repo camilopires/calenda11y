@@ -18,8 +18,10 @@ test.describe('scheduled jobs and imports', () => {
       .in('key', ['outbox', 'cleanup']);
     const res = await request.post('/api/cron/tick', { headers: { authorization: `Bearer ${CRON_SECRET}` } });
     expect(res.status()).toBe(200);
-    const body = (await res.json()) as { ran: Array<{ key: string; ok: boolean }> };
+    const body = (await res.json()) as { problemAlerts: string; ran: Array<{ key: string; ok: boolean }> };
     expect(body.ran.map((r) => r.key)).toEqual(expect.arrayContaining(['outbox', 'cleanup']));
+    // Admins are emailed about the banner's problems on every tick, before the jobs run.
+    expect(['done', 'skipped']).toContain(body.problemAlerts);
     const { data } = await service()
       .from('job_runs')
       .select('job_key,ok')

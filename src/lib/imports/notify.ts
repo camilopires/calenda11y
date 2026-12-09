@@ -4,9 +4,8 @@
  * review_notice_due until one does (see upsert.ts), so a run that crashes or
  * fails leaves its notices for the next run to send.
  */
-import { createHash } from 'node:crypto';
 import { db } from '../db.ts';
-import { queued, type QueuedEmail } from '../email/outbox.ts';
+import { addressHash, queued, type QueuedEmail } from '../email/outbox.ts';
 import { importSummaryForAdmins, type ImportReviewWork } from '../email/templates.ts';
 import { unwrap } from '../result.ts';
 
@@ -22,8 +21,7 @@ type Row = ImportReviewWork['created'][number] & {
 
 /** Outbox key for one admin's summary of one run. Hashed, so a long address still fits. */
 export function importSummaryKey(runId: string, email: string): string {
-  const hash = createHash('sha256').update(email.trim().toLowerCase()).digest('hex').slice(0, 16);
-  return `import:${runId}:admin:${hash}`;
+  return `import:${runId}:admin:${addressHash(email)}`;
 }
 
 export interface ReviewNotices {

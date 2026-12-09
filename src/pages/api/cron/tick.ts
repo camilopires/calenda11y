@@ -1,5 +1,6 @@
 import type { APIRoute } from 'astro';
 import { env } from '../../../lib/env';
+import { runProblemAlerts } from '../../../lib/admin/problemAlerts';
 import { runTick } from '../../../lib/jobs/queue';
 import '../../../lib/jobs/handlers';
 import { safeEqual } from '../../../lib/security/tokens';
@@ -17,7 +18,14 @@ const handle: APIRoute = async ({ request }) => {
       headers: { 'Content-Type': 'application/json' },
     });
   }
-  const summary = await runTick({ budgetMs: 45_000 });
+  // Before the jobs, so a tick that fails can't skip it; the outbox job below sends what it queues.
+  let problemAlerts = 'failed';
+  try {
+    problemAlerts = await runProblemAlerts();
+  } catch (err) {
+    console.error('[cron] checking for problems to email admins about failed', err);
+  }
+  const summary = { problemAlerts, ...(await runTick({ budgetMs: 40_000 })) };
   return new Response(JSON.stringify(summary), {
     headers: { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' },
   });

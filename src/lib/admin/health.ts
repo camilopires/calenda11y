@@ -7,6 +7,8 @@ import { currentPeriod } from '../digest/period.ts';
 import { ServiceError } from '../result.ts';
 
 export interface Problem {
+  /** Stable name for the problem, so an email about it isn't repeated (see problemAlerts.ts). */
+  key: string;
   message: string;
   href: string;
   linkText: string;
@@ -40,6 +42,7 @@ function missedDigest(cadence: 'weekly' | 'monthly'): Check {
     return done
       ? null
       : {
+          key: `missed-digest:${cadence}`,
           message: `This ${cadence === 'weekly' ? 'week' : 'month'}'s ${cadence} email has not been sent yet.`,
           href: '/admin/subscribers',
           linkText: 'See email digests',
@@ -61,6 +64,7 @@ async function stuckAlerts(): Promise<Problem | null> {
     );
     if (!done)
       return {
+        key: 'alerts-daily-late',
         message: "Today's daily alert emails have not been sent yet.",
         href: '/admin/subscribers',
         linkText: 'See emails',
@@ -75,6 +79,7 @@ async function stuckAlerts(): Promise<Problem | null> {
     );
     if (stuck)
       return {
+        key: 'alerts-instant-stuck',
         message: 'Alert emails sent as events change have been stuck for over an hour.',
         href: '/admin/jobs',
         linkText: 'See scheduled jobs',
@@ -91,6 +96,7 @@ const checks: Check[] = [
     const n = await count('import_sources', (q) => q.eq('enabled', true).not('last_error', 'is', null));
     return n
       ? {
+          key: 'import-failed',
           message: `${n} import ${n === 1 ? 'source' : 'sources'} failed the last time ${n === 1 ? 'it' : 'they'} ran.`,
           href: '/admin/sources',
           linkText: 'See import sources',
@@ -101,6 +107,7 @@ const checks: Check[] = [
     const n = await count('import_sources', (q) => q.eq('enabled', true).neq('credentials_status', 'ok'));
     return n
       ? {
+          key: 'import-credentials',
           message: `${n} import ${n === 1 ? 'source needs' : 'sources need'} new or missing credentials.`,
           href: '/admin/sources',
           linkText: 'See import sources',
@@ -115,6 +122,7 @@ const checks: Check[] = [
     );
     return n
       ? {
+          key: 'import-stale',
           message: `${n} import ${n === 1 ? 'source has' : 'sources have'} not worked for over 13 hours. The scheduler may not be running.`,
           href: '/admin/jobs',
           linkText: 'See scheduled jobs',
@@ -125,6 +133,7 @@ const checks: Check[] = [
     const n = await count('jobs', (q) => q.not('last_error', 'is', null).neq('kind', 'import'));
     return n
       ? {
+          key: 'jobs-failed',
           message: `${n} scheduled ${n === 1 ? 'job' : 'jobs'} failed.`,
           href: '/admin/jobs',
           linkText: 'See scheduled jobs',
@@ -139,6 +148,7 @@ const checks: Check[] = [
     );
     return n
       ? {
+          key: 'cleanup-stale',
           message: 'The daily clean-up has not run for 2 days. The scheduler may not be running.',
           href: '/admin/jobs',
           linkText: 'See scheduled jobs',
@@ -149,6 +159,7 @@ const checks: Check[] = [
     const n = await count('email_outbox', (q) => q.in('status', ['failed', 'unknown']));
     return n
       ? {
+          key: 'outbox-failed',
           message: `${n} ${n === 1 ? 'email' : 'emails'} could not be sent, or might not have been.`,
           href: '/admin/email-outbox',
           linkText: 'See emails with problems',
@@ -169,6 +180,7 @@ export async function problems(): Promise<Problem[]> {
     console.error('[health] a check failed', r.reason);
     return [
       {
+        key: 'health-check-failed',
         message: 'A health check could not run, so there may be problems this list does not show.',
         href: '/admin',
         linkText: 'Reload the admin page',
