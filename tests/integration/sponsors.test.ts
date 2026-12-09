@@ -22,7 +22,8 @@ const customer = (n: number) => {
 const evt = (n: number, type = 'customer.subscription.updated') => ({ id: `evt_test${tag}${n}`, type });
 
 const sub = (o: Partial<Subscription> & { customer: string }): Subscription => ({
-  id: `sub_t${tag}${o.customer.slice(-2)}`,
+  // The whole customer id: its last digits alone can repeat (tag ending in 2 + customer 2 = customer 22).
+  id: `sub_${o.customer}`,
   status: 'active',
   lookup_key: 'c11y_bronze_month',
   period_end: Math.floor(Date.now() / 1000) + 30 * 86400,
