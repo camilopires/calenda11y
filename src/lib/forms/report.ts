@@ -1,8 +1,8 @@
 import { adminEmails } from '../admin/admins.ts';
 import { db } from '../db.ts';
 import { queued, sendNow } from '../email/outbox.ts';
-import { reportForAdmins } from '../email/templates.ts';
-import { ServiceError } from '../result.ts';
+import { reportForAdmins, reportReceived, reportResolved } from '../email/templates.ts';
+import { ServiceError, unwrap } from '../result.ts';
 import { LIMITS, allow } from '../security/ratelimit.ts';
 import type { FieldErrors } from './errors.ts';
 import { isEmail } from './event.ts';
@@ -33,7 +33,7 @@ export function validateReport(v: ReportValues): FieldErrors {
 }
 
 export async function createReport(
-  event: { id: string; title: string; lang?: string | null },
+  event: { id: string; title: string; slug: string; lang?: string | null },
   v: ReportValues,
   nonce: string,
 ): Promise<'created' | 'already_submitted'> {
@@ -45,8 +45,18 @@ export async function createReport(
   const emails = (notifyOk ? await adminEmails() : []).map((to) =>
     queued('admin_report', `${prefix}${to}`, to, reportForAdmins(event, reasonText, v.details || null)),
   );
+  // The address isn't verified, so it gets a few receipts a day at most.
+  const receipt = !!v.email && (await allow(LIMITS.reportAckPerRecipient, `report:${v.email.toLowerCase()}`));
+  if (v.email && !receipt) console.warn('[report] receipt limit reached for this address; no receipt sent');
+  if (receipt) emails.push(queued('report_received', `${prefix}reporter`, v.email, reportReceived(event)));
   const { error } = await db().rpc('create_report', {
-    p_report: { event_id: event.id, reason: v.reason, details: v.details, reporter_email: v.email },
+    p_report: {
+      event_id: event.id,
+      reason: v.reason,
+      details: v.details,
+      reporter_email: v.email,
+      receipt_sent: receipt,
+    },
     p_nonce: nonce,
     p_emails: emails,
   });
@@ -58,4 +68,43 @@ export async function createReport(
     console.error('[report] sending emails now failed; they will be retried', err);
   }
   return 'created';
+}
+
+/**
+ * Marks a report as dealt with, and tells the reporter if they were sent a
+ * receipt (so the follow-ups to one address are limited like the receipts).
+ * Returns false if it was already dealt with.
+ */
+export async function resolveReport(id: string, adminId: string): Promise<boolean> {
+  const row = unwrap(
+    await db()
+      .from('event_reports')
+      .select('reporter_email, receipt_sent, event:events(title, slug, lang)')
+      .eq('id', id)
+      .maybeSingle(),
+    'supabase',
+    'reading report',
+  ) as unknown as {
+    reporter_email: string | null;
+    receipt_sent: boolean;
+    event: { title: string; slug: string; lang: string | null };
+  } | null;
+  if (!row) return false;
+  const emails =
+    row.reporter_email && row.receipt_sent
+      ? [queued('report_resolved', `report:${id}:resolved`, row.reporter_email, reportResolved(row.event))]
+      : [];
+  const resolved = unwrap(
+    await db().rpc('resolve_report', { p_id: id, p_admin: adminId, p_emails: emails }),
+    'supabase',
+    'resolving report',
+  ) as boolean;
+  if (resolved && emails.length) {
+    try {
+      await sendNow(`report:${id}:`);
+    } catch (err) {
+      console.error('[report] sending the email now failed; it will be retried', err);
+    }
+  }
+  return resolved;
 }

@@ -110,10 +110,10 @@ describe('notices to admins', () => {
   });
 
   it('share the limit with reports', async () => {
-    const { data: ev } = await db.from('events').select('id,title,lang').eq('title', `${tag} over`).single();
+    const { data: ev } = await db.from('events').select('id,title,slug,lang').eq('title', `${tag} over`).single();
     for (let i = 0; i < LIMITS.adminNotifyGlobal.limit; i++) await allow(LIMITS.adminNotifyGlobal, 'admin-notify');
     const r = await createReport(
-      ev as { id: string; title: string; lang: string },
+      ev as { id: string; title: string; slug: string; lang: string },
       { reason: 'spam', details: '', email: '' },
       `${tag}-report-${randomToken(8)}`,
     );

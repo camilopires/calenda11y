@@ -2,7 +2,7 @@
 import AdminLayout from '../../layouts/AdminLayout.astro';
 import { requireAdmin } from '../../lib/admin/auth';
 import { db } from '../../lib/db';
-import { REPORT_REASONS, type ReportReason } from '../../lib/forms/report';
+import { REPORT_REASONS, resolveReport, type ReportReason } from '../../lib/forms/report';
 import { unwrap } from '../../lib/result';
 
 const guard = await requireAdmin(Astro);
@@ -12,19 +12,13 @@ if (guard.form) {
   const id = String(guard.form.get('report') ?? '');
   const undo = guard.form.get('step') === 'reopen';
   if (/^[0-9a-f-]{36}$/.test(id)) {
-    unwrap(
-      await db()
-        .from('event_reports')
-        .update(
-          undo
-            ? { resolved_at: null, resolved_by: null }
-            : { resolved_at: new Date().toISOString(), resolved_by: guard.admin.userId },
-        )
-        .eq('id', id)
-        .select('id'),
-      'supabase',
-      'updating report',
-    );
+    if (undo)
+      unwrap(
+        await db().from('event_reports').update({ resolved_at: null, resolved_by: null }).eq('id', id).select('id'),
+        'supabase',
+        'reopening report',
+      );
+    else await resolveReport(id, guard.admin.userId);
   }
   return Astro.redirect(`/admin/reports?done=${undo ? 'reopened' : 'resolved'}&id=${id}`, 303);
 }

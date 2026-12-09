@@ -71,6 +71,7 @@ if (Astro.request.method === 'POST') {
     <div class="notice notice--success flow-tight" tabindex="-1" data-focus-on-load>
       <h1>{already ? 'You have already sent this report' : 'Report sent'}</h1>
       <p>Thank you. A person will look at it and fix the event if needed.</p>
+      <p>If you gave your email address, we will email you when we have dealt with it.</p>
       <p>
         <a href={`/events/${event.slug}`}>Go back to {event.title}</a>
       </p>

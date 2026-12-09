@@ -23,6 +23,8 @@ export const LIMITS = {
   placeSearchPerIp: { name: 'place-search-ip', limit: 30, windowSeconds: 3600 },
   /** "We've got your event" emails to one address, so the form can't flood an inbox. */
   submissionAckPerRecipient: { name: 'submit-ack-recipient', limit: 3, windowSeconds: 86_400 },
+  /** "We got your report" emails to one address. A report without one gets no follow-up either. */
+  reportAckPerRecipient: { name: 'report-ack-recipient', limit: 3, windowSeconds: 86_400 },
   /**
    * Notices to admins about new submissions and reports, for the whole site.
    * Counts notices (one email to each admin), not emails. Over the limit the

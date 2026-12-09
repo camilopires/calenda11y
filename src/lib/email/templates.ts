@@ -130,6 +130,36 @@ export function reportForAdmins(
   ]);
 }
 
+/** An event as the person who reported a problem with it saw it. */
+interface ReportedEvent {
+  title: string;
+  slug: string;
+  lang?: string | null;
+}
+
+/**
+ * The receipt for a report. It names only the event: the address isn't
+ * verified, so nothing the reporter typed is repeated back.
+ */
+export function reportReceived(e: ReportedEvent): EmailContent {
+  return renderEmail(`We got your report about ${e.title}`, 'Thanks, we got your report', [
+    { type: 'p', text: ['You told us about a problem with "', titleOf(e), '". A person will check it.'] },
+    { type: 'p', text: 'We will email you again when we have dealt with it.' },
+    { type: 'link', text: 'See the event', href: url(`/events/${e.slug}`) },
+    { type: 'p', text: 'If you did not send this report, you can ignore this email.' },
+  ]);
+}
+
+export function reportResolved(e: ReportedEvent): EmailContent {
+  return renderEmail(`We have dealt with your report about ${e.title}`, 'We have dealt with your report', [
+    {
+      type: 'p',
+      text: ['Thank you for telling us about a problem with "', titleOf(e), '". We have now dealt with it.'],
+    },
+    { type: 'link', text: 'See the event', href: url(`/events/${e.slug}`) },
+  ]);
+}
+
 // ---------------------------------------------------------------------------
 // Digest emails
 // ---------------------------------------------------------------------------
