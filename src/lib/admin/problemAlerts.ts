@@ -17,7 +17,7 @@ import { adminEmails } from './admins.ts';
 import { problems, type Problem } from './health.ts';
 
 export const REMIND_AFTER_HOURS = 24;
-/** Far longer than a run takes; a run that crashes frees the lease when it runs out. */
+/** Longer than the cron request; a run cut off by the deadline saves nothing after this. */
 const LEASE_SECONDS = 60;
 /** The key problems() gives a check that couldn't run. */
 const CHECK_FAILED = 'health-check-failed';
@@ -68,7 +68,8 @@ export interface AlertDeps {
 
 /** Returns 'skipped' if another run holds the lease. */
 export async function runProblemAlerts({
-  admins = () => adminEmails(),
+  // Strict: an admin left out would miss the email, as it counts as sent.
+  admins = () => adminEmails({ strict: true }),
   problems: current = problems,
 }: AlertDeps = {}): Promise<'done' | 'skipped'> {
   const holder = randomUUID();
@@ -78,25 +79,50 @@ export async function runProblemAlerts({
     'claiming problem alerts',
   ) as boolean;
   if (!claimed) return 'skipped';
-  const stored = unwrap(
-    await db().from('admin_problem_notices').select('key, last_emailed_at'),
-    'supabase',
-    'reading problem notices',
-  ) as NoticeRow[];
-  const [found, to] = await Promise.all([current(), admins()]);
-  const d = decide(found, stored, new Date(), to.length);
-  const emails = d.email
-    ? to.map((addr) =>
-        queued('admin_problems', `problems:${holder}:${addressHash(addr)}`, addr, problemsForAdmins(d.email!)),
-      )
-    : [];
-  const { error } = await db().rpc('record_problem_alerts', {
-    p_holder: holder,
-    p_seen: d.seen,
-    p_emailed: d.emailed,
-    p_removed: d.removed,
-    p_emails: emails,
-  });
-  if (error) throw new ServiceError('supabase', `saving problem alerts: ${error.message}`, error.code);
+  try {
+    const stored = unwrap(
+      await db().from('admin_problem_notices').select('key, last_emailed_at'),
+      'supabase',
+      'reading problem notices',
+    ) as NoticeRow[];
+    const [found, to] = await Promise.all([current(), admins()]);
+    const d = decide(found, stored, new Date(), to.length);
+    const emails = d.email
+      ? to.map((addr) =>
+          queued('admin_problems', `problems:${holder}:${addressHash(addr)}`, addr, problemsForAdmins(d.email!)),
+        )
+      : [];
+    const { error } = await db().rpc('record_problem_alerts', {
+      p_holder: holder,
+      p_seen: d.seen,
+      p_emailed: d.emailed,
+      p_removed: d.removed,
+      p_emails: emails,
+    });
+    if (error) throw new ServiceError('supabase', `saving problem alerts: ${error.message}`, error.code);
+  } catch (err) {
+    // Free the lease so the next tick tries again straight away.
+    await db().from('problem_alert_lease').update({ lease_until: '-infinity' }).eq('holder', holder);
+    throw err;
+  }
   return 'done';
+}
+
+/**
+ * runProblemAlerts, given up on after `ms` so a slow lookup can't use the cron
+ * request's time. A run still going saves nothing once its lease runs out.
+ */
+export async function runProblemAlertsWithin(
+  ms: number,
+  deps: AlertDeps = {},
+): Promise<'done' | 'skipped' | 'timed out'> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const timeout = new Promise<'timed out'>((resolve) => {
+    timer = setTimeout(() => resolve('timed out'), ms);
+  });
+  try {
+    return await Promise.race([runProblemAlerts(deps), timeout]);
+  } finally {
+    clearTimeout(timer);
+  }
 }

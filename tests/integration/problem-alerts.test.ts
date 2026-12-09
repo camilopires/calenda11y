@@ -2,7 +2,7 @@
  * Emails to admins about the problems the admin banner shows.
  */
 import { afterAll, beforeEach, describe, expect, it } from 'vitest';
-import { runProblemAlerts } from '../../src/lib/admin/problemAlerts.ts';
+import { runProblemAlerts, runProblemAlertsWithin } from '../../src/lib/admin/problemAlerts.ts';
 import { problems, type Problem } from '../../src/lib/admin/health.ts';
 import { service } from './helpers.ts';
 
@@ -64,6 +64,22 @@ describe('problem alerts', () => {
     expect(await notices()).toEqual([{ key: 'import-failed', last_emailed_at: null }]);
     await runProblemAlerts(deps);
     expect((await emails())[0]!.text_body).toContain('import-failed broke.\n  New');
+  });
+
+  it('mark nothing as emailed when an admin cannot be looked up, and free the lease', async () => {
+    current = [problem('cleanup-stale')];
+    const down = async (): Promise<string[]> => {
+      throw new Error('auth is down');
+    };
+    await expect(runProblemAlerts({ ...deps, admins: down })).rejects.toThrow('auth is down');
+    expect(await notices()).toEqual([]);
+    expect(await runProblemAlerts(deps)).toBe('done');
+    expect(await emails()).toHaveLength(1);
+  });
+
+  it('give up waiting after the deadline, so the jobs still run', async () => {
+    const stalled = { ...deps, problems: () => new Promise<Problem[]>(() => undefined) };
+    expect(await runProblemAlertsWithin(50, stalled)).toBe('timed out');
   });
 
   it('give every real check a key', async () => {

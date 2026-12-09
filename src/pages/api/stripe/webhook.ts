@@ -43,21 +43,17 @@ export const POST: APIRoute = async ({ request }) => {
   const object = event.data.object as { id?: string };
   try {
     let outcome: string = 'ignored';
-    // The time is taken after fetching, so whichever request saw the later
-    // state at Stripe also has the later timestamp, and wins.
     // Admins are told about new sponsors and failed or ended sponsorships. If
-    // they can't all be looked up, Stripe tries the event again later.
+    // they can't all be looked up, Stripe tries the event again later. They're
+    // looked up first: the time is taken straight after fetching from Stripe,
+    // so whichever request saw the later state also has the later timestamp, and wins.
     if (SESSION_EVENTS.has(event.type) && object.id) {
-      const [session, admins] = await Promise.all([
-        payments().retrieveSession(object.id),
-        adminEmails({ strict: true }),
-      ]);
+      const admins = await adminEmails({ strict: true });
+      const session = await payments().retrieveSession(object.id);
       outcome = await applyPlan(planFromSession(session, new Date(), admins), event);
     } else if (SUBSCRIPTION_EVENTS.has(event.type) && object.id) {
-      const [subscription, admins] = await Promise.all([
-        payments().retrieveSubscription(object.id),
-        adminEmails({ strict: true }),
-      ]);
+      const admins = await adminEmails({ strict: true });
+      const subscription = await payments().retrieveSubscription(object.id);
       outcome = await applyPlan(planFromSubscription(subscription, new Date(), admins), event);
     }
     if (outcome === 'applied') clearSponsorCache();

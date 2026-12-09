@@ -196,6 +196,9 @@ describe('sponsor notices', () => {
     expect((await outbox(`sponsor:payment-failed:${s.id}:%`)).sort()).toEqual(
       [`admin_sponsor_payment_failed ${admin}`, `sponsor_payment_failed ${to}`].sort(),
     );
+    // The sponsor page sends management links to the saved address: the same one.
+    const { data: saved } = await db.from('sponsors').select('contact_email').eq('stripe_customer_id', c).single();
+    expect(saved!.contact_email).toBe(to);
     const next = { ...s, period_end: s.period_end! + 30 * 86400 };
     await applyPlan(planFromSubscription(next, new Date(), admins), evt(24));
     expect(await outbox(`sponsor:payment-failed:${s.id}:%`)).toHaveLength(4);
@@ -223,15 +226,16 @@ describe('sponsor notices', () => {
     expect(await outbox(`sponsor:payment-failed:${s.id}:%`)).toEqual([]);
   });
 
-  it("email a donation's end once, only when it ended in the last week", async () => {
+  it("email a donation's end once, only when it ended since the given date", async () => {
     const recent = customer(29);
     const old = customer(30);
     const day = 86_400_000;
     // Listed for 365 days from these dates.
     await applyPlan(planFromSession(paidSession(recent, null, 29), new Date(Date.now() - 367 * day)));
     await applyPlan(planFromSession(paidSession(old, null, 30), new Date(Date.now() - 400 * day)));
-    await notifyEndedDonations({ admins: async () => admins });
-    await notifyEndedDonations({ admins: async () => admins });
+    const since = new Date(Date.now() - 10 * day);
+    await notifyEndedDonations({ admins: async () => admins, since });
+    await notifyEndedDonations({ admins: async () => admins, since });
     const sent = (
       await db
         .from('email_outbox')
@@ -243,5 +247,20 @@ describe('sponsor notices', () => {
     expect(sent.map((m) => `${m.kind} ${m.to_email}`).sort()).toEqual(
       [`admin_sponsor_ended ${admin}`, `sponsor_ended giver29-${tag}@example.test`].sort(),
     );
+  });
+
+  it('still finds a donation whose email was missed for over a week, but none from before the change', async () => {
+    const ids = async (since?: string) =>
+      ((await db.rpc('donations_ended', since ? { p_since: since } : {})).data as Array<{ id: string }>).map(
+        (r) => r.id,
+      );
+    const { data: oldRow } = await db
+      .from('sponsorships')
+      .select('id, sponsors!inner(stripe_customer_id)')
+      .eq('sponsors.stripe_customer_id', `cus_t${tag}30`)
+      .single();
+    // It ended 35 days ago: before the rollout, so not by default.
+    expect(await ids()).not.toContain(oldRow!.id);
+    expect(await ids(new Date(Date.now() - 60 * 86_400_000).toISOString())).toContain(oldRow!.id);
   });
 });

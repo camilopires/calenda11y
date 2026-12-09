@@ -18,8 +18,17 @@ interface Ended {
 /** Returns how many donations were emailed about. Throws if any can't be, so the job shows as failed. */
 export async function notifyEndedDonations({
   admins = () => adminEmails({ strict: true }),
-}: { admins?: () => Promise<string[]> } = {}): Promise<number> {
-  const rows = unwrap(await db().rpc('donations_ended'), 'supabase', 'listing ended donations') as Ended[];
+  since,
+}: {
+  admins?: () => Promise<string[]>;
+  /** Only donations that ended after this (the database defaults to when this feature shipped). */
+  since?: Date;
+} = {}): Promise<number> {
+  const rows = unwrap(
+    await db().rpc('donations_ended', since ? { p_since: since.toISOString() } : {}),
+    'supabase',
+    'listing ended donations',
+  ) as Ended[];
   if (!rows.length) return 0;
   const to = await admins();
   let done = 0;

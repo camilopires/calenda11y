@@ -186,7 +186,8 @@ export function planFromSubscription(sub: Subscription, now: Date, admins: strin
     action: 'save',
     payload: {
       customer_id: sub.customer,
-      email: null,
+      // Stripe's current address: the one notices go to, and the one the sponsor page sends links to.
+      email: to,
       sponsorship: {
         kind: 'subscription',
         tier: plan.tier,

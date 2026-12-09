@@ -1,9 +1,13 @@
 import type { APIRoute } from 'astro';
 import { env } from '../../../lib/env';
-import { runProblemAlerts } from '../../../lib/admin/problemAlerts';
+import { runProblemAlertsWithin } from '../../../lib/admin/problemAlerts';
+
 import { runTick } from '../../../lib/jobs/queue';
 import '../../../lib/jobs/handlers';
 import { safeEqual } from '../../../lib/security/tokens';
+
+/** At most this long on problem alerts, leaving the rest of the request for jobs. */
+const ALERTS_MS = 8_000;
 
 /**
  * The scheduler's entry point: pg_cron (POST) or Vercel Cron (GET), each with
@@ -18,14 +22,17 @@ const handle: APIRoute = async ({ request }) => {
       headers: { 'Content-Type': 'application/json' },
     });
   }
-  // Before the jobs, so a tick that fails can't skip it; the outbox job below sends what it queues.
+  // Before the jobs, so a tick that fails can't skip it; the outbox job below
+  // sends what it queues. Both share the request's 45 seconds.
+  const started = Date.now();
   let problemAlerts = 'failed';
   try {
-    problemAlerts = await runProblemAlerts();
+    problemAlerts = await runProblemAlertsWithin(ALERTS_MS);
   } catch (err) {
     console.error('[cron] checking for problems to email admins about failed', err);
   }
-  const summary = { problemAlerts, ...(await runTick({ budgetMs: 40_000 })) };
+  const budgetMs = 45_000 - (Date.now() - started);
+  const summary = { problemAlerts, ...(await runTick({ budgetMs })) };
   return new Response(JSON.stringify(summary), {
     headers: { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' },
   });

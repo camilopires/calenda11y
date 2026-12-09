@@ -501,10 +501,13 @@ export function sponsorEnded(kind: 'subscription' | 'donation'): EmailContent {
       type: 'p',
       text:
         kind === 'donation'
-          ? 'Thank you for supporting calenda11y. Your donation listed you on the sponsors page for 12 months, which have now passed, so you are no longer listed.'
-          : 'Thank you for supporting calenda11y. Your sponsorship has ended, so you are no longer on the sponsors page.',
+          ? 'Thank you for supporting calenda11y. Your donation listed you on the sponsors page for 12 months, which have now passed.'
+          : 'Thank you for supporting calenda11y. Your sponsorship has ended.',
     },
-    { type: 'p', text: 'You are welcome to sponsor again at any time.' },
+    {
+      type: 'p',
+      text: 'Unless you have another sponsorship with us, you are no longer on the sponsors page. You are welcome to sponsor again at any time.',
+    },
     { type: 'link', text: 'Sponsor calenda11y', href: url('/sponsor') },
   ]);
 }
@@ -513,7 +516,7 @@ export function sponsorEndedForAdmins(s: SponsorshipInfo, emailed: boolean): Ema
   return renderEmail(`Sponsorship ended: ${describeSponsorship(s)}`, 'A sponsorship has ended', [
     {
       type: 'p',
-      text: `The sponsorship for ${describeSponsorship(s)} has ended, so the sponsor is no longer listed.`,
+      text: `The sponsorship for ${describeSponsorship(s)} has ended. The sponsor stays listed only if they have another sponsorship.`,
     },
     sponsorEmailed(emailed),
     { type: 'link', text: 'See sponsors', href: url('/admin/sponsors') },

@@ -151,6 +151,14 @@ describe('sponsor notices', () => {
     expect(toSponsor).toMatchObject({ to_email: 'giver@example.org', dedupe_key: 'sponsor:ended:sub_1' });
     expect(toSponsor!.subject).toBe('Your calenda11y sponsorship has ended');
     expect(toAdmin!.subject).toBe('Sponsorship ended: Silver, £100 a month');
+    // They may have another sponsorship that keeps them listed.
+    expect(toSponsor!.text_body).toContain('Unless you have another sponsorship with us');
+    expect(toAdmin!.text_body).toContain('stays listed only if they have another sponsorship');
+  });
+
+  it("saves Stripe's address, which the sponsor page sends links to", () => {
+    const p = planFromSubscription({ ...sub, status: 'past_due' }, NOW, admins);
+    expect(p.action === 'save' && p.payload.email).toBe('giver@example.org');
   });
 
   it.each(['active', 'trialing', 'incomplete', 'incomplete_expired', 'paused'])('sends nothing when %s', (status) => {
