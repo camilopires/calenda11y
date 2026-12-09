@@ -9,14 +9,28 @@
 import { randomToken, sha256 } from '../security/tokens.ts';
 import { db } from '../db.ts';
 import { env } from '../env.ts';
-import { queued, sendNow } from '../email/outbox.ts';
-import { sponsorWelcome } from '../email/templates.ts';
+import { addressHash, queued, sendNow, type QueuedEmail } from '../email/outbox.ts';
+import {
+  sponsorEnded,
+  sponsorEndedForAdmins,
+  sponsorNewForAdmins,
+  sponsorPaymentFailed,
+  sponsorPaymentFailedForAdmins,
+  sponsorWelcome,
+  type SponsorshipInfo,
+} from '../email/templates.ts';
+import type { EmailContent } from '../email/render.ts';
 import { ServiceError } from '../result.ts';
 import type { CheckoutSession, Subscription } from '../services/payments.ts';
-import { DONATION_LISTING_DAYS, fromLookupKey } from './tiers.ts';
+import { DONATION_LISTING_DAYS, TIERS, fromLookupKey, isTier } from './tiers.ts';
 
 /** Subscription statuses that keep a sponsor listed. past_due is a grace period while Stripe retries. */
 export const LISTED_STATUSES = new Set(['active', 'trialing', 'past_due']);
+/**
+ * Statuses that end a sponsorship that was paid for. incomplete_expired is a
+ * first payment that never went through, so nothing had started.
+ */
+const ENDED_STATUSES = new Set(['canceled', 'unpaid']);
 
 export interface SyncPayload {
   customer_id: string;
@@ -36,14 +50,28 @@ export interface SyncPayload {
     active_until: string | null;
     observed_at: string;
   };
-  emails: ReturnType<typeof queued>[];
+  /** Queued every time (repeats are deduplicated by key). */
+  emails: QueuedEmail[];
+  /**
+   * Queued only when this snapshot is saved (not an older one arriving late),
+   * and each only once per subscription, or per billing period for failed
+   * payments; the database keeps track (apply_stripe_sync).
+   */
+  notices?: {
+    payment_failed?: { period_end: string; emails: QueuedEmail[] };
+    ended?: { emails: QueuedEmail[] };
+  };
 }
+
+/** Emails to admins, keyed per admin under `prefix`. */
+const toAdmins = (admins: string[], kind: string, prefix: string, content: EmailContent) =>
+  admins.map((to) => queued(kind, `${prefix}:${addressHash(to)}`, to, content));
 
 export type Plan =
   { action: 'save'; payload: SyncPayload; profileToken?: string } | { action: 'ignore'; reason: string };
 
 /** What to save for a Checkout session (one-off donations, and the start of subscriptions). */
-export function planFromSession(s: CheckoutSession, now: Date): Plan {
+export function planFromSession(s: CheckoutSession, now: Date, admins: string[] = []): Plan {
   if (!s.customer) return { action: 'ignore', reason: 'The session has no customer yet' };
   if (s.status !== 'complete') return { action: 'ignore', reason: `The session is ${s.status}` };
   const attempt =
@@ -64,6 +92,12 @@ export function planFromSession(s: CheckoutSession, now: Date): Plan {
           ),
         ]
       : [];
+  if (paid) {
+    const tier = s.mode === 'subscription' && isTier(s.metadata.tier) ? TIERS[s.metadata.tier].name : null;
+    const interval = s.metadata.interval === 'year' ? 'year' : 'month';
+    const info: SponsorshipInfo = { tier, amount: s.amount_total, interval: tier ? interval : null };
+    emails.push(...toAdmins(admins, 'admin_sponsor_new', `sponsor:new:${s.id}`, sponsorNewForAdmins(info)));
+  }
 
   if (s.mode === 'subscription') {
     if (!s.subscription) return { action: 'ignore', reason: 'The session has no subscription' };
@@ -123,9 +157,31 @@ export function planFromSession(s: CheckoutSession, now: Date): Plan {
 }
 
 /** What to save for a subscription, from its current state at Stripe. */
-export function planFromSubscription(sub: Subscription, now: Date): Plan {
+export function planFromSubscription(sub: Subscription, now: Date, admins: string[] = []): Plan {
   const plan = fromLookupKey(sub.lookup_key);
   if (!plan) return { action: 'ignore', reason: `Unknown price ${sub.lookup_key ?? '(none)'}` };
+  const info: SponsorshipInfo = { tier: TIERS[plan.tier].name, amount: sub.amount, interval: plan.interval };
+  const to = sub.customer_email ?? null;
+  const notices: NonNullable<SyncPayload['notices']> = {};
+  if (sub.status === 'past_due') {
+    const key = `sponsor:payment-failed:${sub.id}:${sub.period_end ?? 0}`;
+    notices.payment_failed = {
+      period_end: new Date((sub.period_end ?? 0) * 1000).toISOString(),
+      emails: [
+        ...(to ? [queued('sponsor_payment_failed', key, to, sponsorPaymentFailed())] : []),
+        ...toAdmins(admins, 'admin_sponsor_payment_failed', key, sponsorPaymentFailedForAdmins(info, !!to)),
+      ],
+    };
+  }
+  if (ENDED_STATUSES.has(sub.status)) {
+    const key = `sponsor:ended:${sub.id}`;
+    notices.ended = {
+      emails: [
+        ...(to ? [queued('sponsor_ended', key, to, sponsorEnded('subscription'))] : []),
+        ...toAdmins(admins, 'admin_sponsor_ended', key, sponsorEndedForAdmins(info, !!to)),
+      ],
+    };
+  }
   return {
     action: 'save',
     payload: {
@@ -145,6 +201,7 @@ export function planFromSubscription(sub: Subscription, now: Date): Plan {
         observed_at: now.toISOString(),
       },
       emails: [],
+      ...(Object.keys(notices).length && { notices }),
     },
   };
 }
@@ -172,11 +229,13 @@ export async function applyPlan(
     p: plan.payload,
   });
   if (error) throw new ServiceError('supabase', `saving Stripe state: ${error.message}`, error.code);
-  if (data === 'applied' && plan.payload.emails.length) {
+  const n = plan.payload.notices;
+  const any = plan.payload.emails.length || n?.payment_failed?.emails.length || n?.ended?.emails.length;
+  if (data === 'applied' && any) {
     try {
-      await sendNow('sponsor:welcome:');
+      await sendNow('sponsor:');
     } catch (err) {
-      console.error('[sponsors] sending welcome email now failed; it will be retried', err);
+      console.error('[sponsors] sending emails now failed; they will be retried', err);
     }
   }
   return data as 'applied' | 'duplicate';

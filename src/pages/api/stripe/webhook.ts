@@ -1,4 +1,5 @@
 import type { APIRoute } from 'astro';
+import { adminEmails } from '../../../lib/admin/admins';
 import { env, sponsorshipOpen } from '../../../lib/env';
 import { payments, verifyStripeWebhook } from '../../../lib/services/payments';
 import { clearSponsorCache } from '../../../lib/sponsors/public';
@@ -44,12 +45,20 @@ export const POST: APIRoute = async ({ request }) => {
     let outcome: string = 'ignored';
     // The time is taken after fetching, so whichever request saw the later
     // state at Stripe also has the later timestamp, and wins.
+    // Admins are told about new sponsors and failed or ended sponsorships. If
+    // they can't all be looked up, Stripe tries the event again later.
     if (SESSION_EVENTS.has(event.type) && object.id) {
-      const session = await payments().retrieveSession(object.id);
-      outcome = await applyPlan(planFromSession(session, new Date()), event);
+      const [session, admins] = await Promise.all([
+        payments().retrieveSession(object.id),
+        adminEmails({ strict: true }),
+      ]);
+      outcome = await applyPlan(planFromSession(session, new Date(), admins), event);
     } else if (SUBSCRIPTION_EVENTS.has(event.type) && object.id) {
-      const subscription = await payments().retrieveSubscription(object.id);
-      outcome = await applyPlan(planFromSubscription(subscription, new Date()), event);
+      const [subscription, admins] = await Promise.all([
+        payments().retrieveSubscription(object.id),
+        adminEmails({ strict: true }),
+      ]);
+      outcome = await applyPlan(planFromSubscription(subscription, new Date(), admins), event);
     }
     if (outcome === 'applied') clearSponsorCache();
     return new Response(JSON.stringify({ outcome }), { status: 200, headers: { 'Content-Type': 'application/json' } });

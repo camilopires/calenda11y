@@ -153,6 +153,7 @@ test.describe('sponsorship', () => {
       id: session.subscription,
       status: 'active',
       customer: session.customer,
+      customer_email: session.customer_email,
       lookup_key: 'c11y_silver_month',
       period_end: Math.floor(Date.now() / 1000) + 86400 * 30,
       amount: 10000,

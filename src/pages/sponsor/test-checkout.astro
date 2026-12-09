@@ -26,6 +26,7 @@ if (Astro.request.method === 'POST') {
       id: sub,
       status: 'active',
       customer: s.customer,
+      customer_email: email,
       lookup_key: `c11y_${s.metadata.tier}_${s.metadata.interval}`,
       period_end: Math.floor(Date.now() / 1000) + 30 * 86400,
       amount: 2500,

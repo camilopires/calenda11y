@@ -1,8 +1,9 @@
 /**
  * The admins' email about an import run: everything the source's imports
  * left for a person to review that no email has covered yet. Events carry
- * review_notice_due until one does (see upsert.ts), so a run that crashes or
- * fails leaves its notices for the next run to send.
+ * review_notice_due (set by upsert.ts) or missing_notice_due (set when the
+ * source stops listing them) until one does, so a run that crashes or fails
+ * leaves its notices for the next run to send.
  */
 import { db } from '../db.ts';
 import { addressHash, queued, type QueuedEmail } from '../email/outbox.ts';

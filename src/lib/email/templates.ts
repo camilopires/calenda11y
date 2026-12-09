@@ -1,6 +1,7 @@
 /** Transactional emails. Each returns subject, HTML and plain text. */
 import { env } from '../env.ts';
 import { describeWhen } from '../events/dates.ts';
+import { formatPounds } from '../sponsors/tiers.ts';
 import { zoneNote } from '../text/abbr.ts';
 import { renderEmail, type Block, type EmailContent, type Inline } from './render.ts';
 
@@ -432,5 +433,86 @@ export function sponsorLinks(profileLink: string, portalLink: string): EmailCont
     { type: 'link', text: 'Change your sponsor profile', href: profileLink },
     { type: 'link', text: 'Manage payments, receipts or cancel', href: portalLink },
     { type: 'p', text: 'Each link works once and lasts 24 hours. If you did not ask for this, ignore this email.' },
+  ]);
+}
+
+/** A sponsorship as admins see it in an email, for example "Silver, £100 a month". */
+export interface SponsorshipInfo {
+  /** The tier's name, or null for a one-off donation. */
+  tier: string | null;
+  /** In pence. */
+  amount: number | null;
+  interval: 'month' | 'year' | null;
+}
+
+function describeSponsorship(s: SponsorshipInfo): string {
+  if (!s.tier) return s.amount !== null ? `a donation of ${formatPounds(s.amount)}` : 'a donation';
+  if (s.amount === null) return s.tier;
+  return `${s.tier}, ${formatPounds(s.amount)}${s.interval ? ` a ${s.interval}` : ''}`;
+}
+
+const sponsorEmailed = (emailed: boolean): Block => ({
+  type: 'p',
+  text: emailed ? 'We emailed the sponsor.' : "We couldn't email the sponsor: Stripe has no address for them.",
+});
+
+export function sponsorNewForAdmins(s: SponsorshipInfo): EmailContent {
+  const what = describeSponsorship(s);
+  return renderEmail(`New sponsor: ${what}`, 'Someone has sponsored calenda11y', [
+    { type: 'p', text: `A payment has gone through for ${what}.` },
+    { type: 'p', text: 'Their name, website and logo appear on the admin Sponsors page for you to check, once they send them.' },
+    { type: 'link', text: 'See sponsors', href: url('/admin/sponsors') },
+  ]);
+}
+
+export function sponsorPaymentFailed(): EmailContent {
+  return renderEmail(
+    'Your calenda11y sponsorship payment did not go through',
+    'Your sponsorship payment did not go through',
+    [
+      {
+        type: 'p',
+        text: 'We could not take your latest sponsorship payment. You stay on the sponsors page while Stripe tries again over the next few days.',
+      },
+      { type: 'p', text: 'To update your card, ask for a link on the sponsor page. We email it to this address.' },
+      { type: 'link', text: 'Manage your sponsorship', href: url('/sponsor/manage') },
+      { type: 'p', text: 'If you meant to stop sponsoring, you do not need to do anything.' },
+    ],
+  );
+}
+
+export function sponsorPaymentFailedForAdmins(s: SponsorshipInfo, emailed: boolean): EmailContent {
+  return renderEmail(`Sponsor payment failed: ${describeSponsorship(s)}`, "A sponsor's payment did not go through", [
+    {
+      type: 'p',
+      text: `A payment for ${describeSponsorship(s)} failed. Stripe will try again, and the sponsor stays listed meanwhile.`,
+    },
+    sponsorEmailed(emailed),
+    { type: 'link', text: 'See sponsors', href: url('/admin/sponsors') },
+  ]);
+}
+
+export function sponsorEnded(kind: 'subscription' | 'donation'): EmailContent {
+  return renderEmail('Your calenda11y sponsorship has ended', 'Your sponsorship has ended', [
+    {
+      type: 'p',
+      text:
+        kind === 'donation'
+          ? 'Thank you for supporting calenda11y. Your donation listed you on the sponsors page for 12 months, which have now passed, so you are no longer listed.'
+          : 'Thank you for supporting calenda11y. Your sponsorship has ended, so you are no longer on the sponsors page.',
+    },
+    { type: 'p', text: 'You are welcome to sponsor again at any time.' },
+    { type: 'link', text: 'Sponsor calenda11y', href: url('/sponsor') },
+  ]);
+}
+
+export function sponsorEndedForAdmins(s: SponsorshipInfo, emailed: boolean): EmailContent {
+  return renderEmail(`Sponsorship ended: ${describeSponsorship(s)}`, 'A sponsorship has ended', [
+    {
+      type: 'p',
+      text: `The sponsorship for ${describeSponsorship(s)} has ended, so the sponsor is no longer listed.`,
+    },
+    sponsorEmailed(emailed),
+    { type: 'link', text: 'See sponsors', href: url('/admin/sponsors') },
   ]);
 }

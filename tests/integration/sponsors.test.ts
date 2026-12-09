@@ -1,5 +1,6 @@
 import { afterAll, describe, expect, it } from 'vitest';
 import { applyPlan, planFromSession, planFromSubscription } from '../../src/lib/sponsors/sync.ts';
+import { notifyEndedDonations } from '../../src/lib/sponsors/ended.ts';
 import type { CheckoutSession, Subscription } from '../../src/lib/services/payments.ts';
 import { rest, service } from './helpers.ts';
 
@@ -10,6 +11,7 @@ const customers: string[] = [];
 afterAll(async () => {
   if (customers.length) await db.from('sponsors').delete().in('stripe_customer_id', customers);
   await db.from('stripe_events').delete().like('event_id', `evt_test${tag}%`);
+  await db.from('email_outbox').delete().like('to_email', `%${tag}%`);
 });
 
 const customer = (n: number) => {
@@ -26,6 +28,7 @@ const sub = (o: Partial<Subscription> & { customer: string }): Subscription => (
   period_end: Math.floor(Date.now() / 1000) + 30 * 86400,
   amount: 2500,
   currency: 'gbp',
+  customer_email: null,
   ...o,
 });
 
@@ -144,5 +147,101 @@ describe('public_sponsors', () => {
   it('does not expose payment ids through the view', async () => {
     const { error } = await db.from('public_sponsors').select('stripe_customer_id').limit(1);
     expect(error?.message).toMatch(/does not exist/);
+  });
+});
+
+describe('sponsor notices', () => {
+  const admin = `admin-${tag}@example.test`;
+  const admins = [admin];
+  const outbox = async (like: string) =>
+    ((await db.from('email_outbox').select('kind, to_email, dedupe_key').like('dedupe_key', like)).data ?? []).map(
+      (m) => `${m.kind} ${m.to_email}`,
+    );
+  const paidSession = (c: string, subId: string | null, n: number): CheckoutSession => ({
+    id: `cs_t${tag}n${n}`,
+    mode: subId ? 'subscription' : 'payment',
+    status: 'complete',
+    payment_status: 'paid',
+    customer: c,
+    customer_email: `giver${n}-${tag}@example.test`,
+    subscription: subId,
+    amount_total: 2500,
+    currency: 'gbp',
+    client_reference_id: null,
+    metadata: subId ? { tier: 'bronze', interval: 'month' } : {},
+  });
+
+  it('tell admins about a new sponsor once, whichever of the thanks page and the webhook is first', async () => {
+    for (const [n, thanksFirst] of [
+      [20, true],
+      [21, false],
+    ] as const) {
+      const c = customer(n);
+      const session = paidSession(c, null, n);
+      const thanks = () => applyPlan(planFromSession(session, new Date()));
+      const webhook = () =>
+        applyPlan(planFromSession(session, new Date(), admins), evt(n, 'checkout.session.completed'));
+      if (thanksFirst) await thanks().then(webhook);
+      else await webhook().then(thanks);
+      expect(await outbox(`sponsor:new:${session.id}:%`)).toEqual([`admin_sponsor_new ${admin}`]);
+    }
+  });
+
+  it('email a failed payment before Checkout has saved an address, once per billing period', async () => {
+    const c = customer(22);
+    const to = `late-${tag}@example.test`;
+    const s = sub({ customer: c, status: 'past_due', customer_email: to });
+    await applyPlan(planFromSubscription(s, new Date(), admins), evt(22));
+    await applyPlan(planFromSubscription(s, new Date(), admins), evt(23));
+    expect((await outbox(`sponsor:payment-failed:${s.id}:%`)).sort()).toEqual(
+      [`admin_sponsor_payment_failed ${admin}`, `sponsor_payment_failed ${to}`].sort(),
+    );
+    const next = { ...s, period_end: s.period_end! + 30 * 86400 };
+    await applyPlan(planFromSubscription(next, new Date(), admins), evt(24));
+    expect(await outbox(`sponsor:payment-failed:${s.id}:%`)).toHaveLength(4);
+  });
+
+  it('email an ended sponsorship once, even after the outbox is cleaned up', async () => {
+    const c = customer(25);
+    const to = `ended-${tag}@example.test`;
+    const s = sub({ customer: c, status: 'canceled', customer_email: to });
+    await applyPlan(planFromSubscription(s, new Date(), admins), evt(25));
+    expect(await outbox(`sponsor:ended:${s.id}%`)).toHaveLength(2);
+    await db.from('email_outbox').delete().like('dedupe_key', `sponsor:ended:${s.id}%`);
+    await applyPlan(planFromSubscription(s, new Date(), admins), evt(26));
+    expect(await outbox(`sponsor:ended:${s.id}%`)).toEqual([]);
+  });
+
+  it('send nothing for an older snapshot that arrives late', async () => {
+    const c = customer(27);
+    const s = sub({ customer: c, customer_email: `stale-${tag}@example.test` });
+    await applyPlan(planFromSubscription(s, new Date('2027-01-02T00:00:00Z'), admins), evt(27));
+    await applyPlan(
+      planFromSubscription({ ...s, status: 'past_due' }, new Date('2027-01-01T00:00:00Z'), admins),
+      evt(28),
+    );
+    expect(await outbox(`sponsor:payment-failed:${s.id}:%`)).toEqual([]);
+  });
+
+  it("email a donation's end once, only when it ended in the last week", async () => {
+    const recent = customer(29);
+    const old = customer(30);
+    const day = 86_400_000;
+    // Listed for 365 days from these dates.
+    await applyPlan(planFromSession(paidSession(recent, null, 29), new Date(Date.now() - 367 * day)));
+    await applyPlan(planFromSession(paidSession(old, null, 30), new Date(Date.now() - 400 * day)));
+    await notifyEndedDonations({ admins: async () => admins });
+    await notifyEndedDonations({ admins: async () => admins });
+    const sent = (
+      await db
+        .from('email_outbox')
+        .select('kind, to_email')
+        .in('kind', ['sponsor_ended', 'admin_sponsor_ended'])
+        .like('dedupe_key', 'sponsor:ended:%')
+        .not('dedupe_key', 'like', 'sponsor:ended:sub_%')
+    ).data!.filter((m) => m.to_email.includes(tag));
+    expect(sent.map((m) => `${m.kind} ${m.to_email}`).sort()).toEqual(
+      [`admin_sponsor_ended ${admin}`, `sponsor_ended giver29-${tag}@example.test`].sort(),
+    );
   });
 });

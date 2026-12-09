@@ -84,6 +84,7 @@ describe('planFromSubscription', () => {
     period_end: 1_800_000_000,
     amount: 10000,
     currency: 'gbp',
+    customer_email: 'giver@example.org',
   };
   it.each([
     ['active', true],
@@ -101,5 +102,69 @@ describe('planFromSubscription', () => {
 
   it('ignores prices it does not know', () => {
     expect(planFromSubscription({ ...sub, status: 'active', lookup_key: 'something_else' }, NOW).action).toBe('ignore');
+  });
+});
+
+describe('sponsor notices', () => {
+  const admins = ['admin@example.org'];
+  const sub = {
+    id: 'sub_1',
+    customer: 'cus_1',
+    lookup_key: 'c11y_silver_month',
+    period_end: 1_800_000_000,
+    amount: 10000,
+    currency: 'gbp',
+    customer_email: 'giver@example.org',
+  };
+  const notices = (status: string, o: Record<string, unknown> = {}) => {
+    const p = planFromSubscription({ ...sub, status, ...o }, NOW, admins);
+    if (p.action !== 'save') throw new Error('ignored');
+    return p.payload.notices ?? {};
+  };
+
+  it('tells admins about a new paid sponsor, but not an unpaid one', () => {
+    const p = planFromSession(session(), NOW, admins);
+    const mail = p.action === 'save' ? p.payload.emails.find((e) => e.kind === 'admin_sponsor_new') : undefined;
+    expect(mail?.subject).toBe('New sponsor: a donation of £15');
+    expect(mail?.dedupe_key).toMatch(/^sponsor:new:cs_test_1:[0-9a-f]{16}$/);
+    const unpaid = planFromSession(session({ payment_status: 'unpaid' }), NOW, admins);
+    expect(unpaid.action === 'save' && unpaid.payload.emails).toEqual([]);
+  });
+
+  it('tells the sponsor and admins once per billing period when a payment fails', () => {
+    const n = notices('past_due');
+    expect(n.ended).toBeUndefined();
+    expect(n.payment_failed?.period_end).toBe(new Date(1_800_000_000_000).toISOString());
+    const [toSponsor, toAdmin] = n.payment_failed!.emails;
+    expect(toSponsor).toMatchObject({
+      to_email: 'giver@example.org',
+      dedupe_key: 'sponsor:payment-failed:sub_1:1800000000',
+    });
+    expect(toSponsor!.text_body).toMatch(/\/sponsor\/manage\n/);
+    expect(toAdmin!.subject).toBe('Sponsor payment failed: Silver, £100 a month');
+    expect(toAdmin!.text_body).toContain('We emailed the sponsor.');
+  });
+
+  it.each(['canceled', 'unpaid'])('tells the sponsor and admins when a subscription has %s', (status) => {
+    const n = notices(status);
+    const [toSponsor, toAdmin] = n.ended!.emails;
+    expect(toSponsor).toMatchObject({ to_email: 'giver@example.org', dedupe_key: 'sponsor:ended:sub_1' });
+    expect(toSponsor!.subject).toBe('Your calenda11y sponsorship has ended');
+    expect(toAdmin!.subject).toBe('Sponsorship ended: Silver, £100 a month');
+  });
+
+  it.each(['active', 'trialing', 'incomplete', 'incomplete_expired', 'paused'])('sends nothing when %s', (status) => {
+    expect(notices(status)).toEqual({});
+  });
+
+  it('tells admins when Stripe has no address for the sponsor', () => {
+    const [only] = notices('canceled', { customer_email: null }).ended!.emails;
+    expect(only!.subject).toBe('Sponsorship ended: Silver, £100 a month');
+    expect(only!.text_body).toContain("We couldn't email the sponsor: Stripe has no address for them.");
+  });
+
+  it('describes a yearly sponsorship', () => {
+    const [, toAdmin] = notices('canceled', { lookup_key: 'c11y_gold_year', amount: 250000 }).ended!.emails;
+    expect(toAdmin!.subject).toBe('Sponsorship ended: Gold, £2,500 a year');
   });
 });

@@ -8,6 +8,7 @@ import { runImport } from '../imports/run.ts';
 import type { ImportSource } from '../imports/types.ts';
 import { unwrap, unwrapMaybe } from '../result.ts';
 import { registerHandler, registerJobs } from './queue.ts';
+import { notifyEndedDonations } from '../sponsors/ended.ts';
 
 const HOUR = 3600;
 
@@ -60,7 +61,8 @@ registerHandler('cleanup', async () => {
     string,
     number
   >;
-  return { finished: true, ok: true, counts: { ...counts, ...digest } };
+  const donationsEnded = await notifyEndedDonations();
+  return { finished: true, ok: true, counts: { ...counts, ...digest, donations_ended: donationsEnded } };
 });
 
 registerHandler('geocode', async (_job, deadline) => {

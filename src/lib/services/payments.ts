@@ -29,6 +29,8 @@ export interface Subscription {
   period_end: number | null;
   amount: number | null;
   currency: string | null;
+  /** The customer's address at Stripe, so notices reach them before Checkout has saved one here. */
+  customer_email: string | null;
 }
 
 export interface CheckoutRequest {
@@ -113,12 +115,14 @@ class StripePayments implements Payments {
   }
 
   async retrieveSubscription(id: string): Promise<Subscription> {
-    const s = await this.#stripe.subscriptions.retrieve(id);
+    const s = await this.#stripe.subscriptions.retrieve(id, { expand: ['customer'] });
     const item = s.items.data[0];
+    const customer = s.customer as string | Stripe.Customer | Stripe.DeletedCustomer;
     return {
       id: s.id,
       status: s.status,
-      customer: asId(s.customer as string | { id: string })!,
+      customer: asId(customer)!,
+      customer_email: typeof customer === 'object' && !customer.deleted ? (customer.email ?? null) : null,
       lookup_key: item?.price.lookup_key ?? null,
       period_end: item?.current_period_end ?? null,
       amount: item?.price.unit_amount ?? null,
