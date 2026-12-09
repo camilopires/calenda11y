@@ -13,7 +13,7 @@ const error = open ? Astro.url.searchParams.get('error') : null;
 const cancelled = open && Astro.url.searchParams.get('cancelled') === '1';
 ---
 
-<BaseLayout hasErrors={!!error} title="Sponsor calenda11y" nav="sponsor" crumbLabel="Sponsor">
+<BaseLayout hasErrors={!!error} canonical="/sponsor" title="Sponsor calenda11y" nav="sponsor" crumbLabel="Sponsor">
   <div class="page-head">
     <h1>Sponsor calenda11y</h1>
     {open ? (

@@ -68,6 +68,7 @@ const countText =
 
 <BaseLayout
   hasErrors={hasErrors}
+  canonical={Astro.url.search ? undefined : '/'}
   title={past ? 'Past accessibility events' : t('site.tagline')}
   nav="events"
   isHome={!past}

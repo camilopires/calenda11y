@@ -8,6 +8,7 @@ const already = Astro.url.searchParams.get('already') === '1';
   nav="submit"
   breadcrumbs={[{ href: '/submit', label: 'Add an event' }]}
   crumbLabel="Sent"
+  noindex
 >
   <div class="notice notice--success flow-tight" tabindex="-1" data-focus-on-load>
     <h1>{already ? 'You have already sent this event' : 'Event sent for review'}</h1>

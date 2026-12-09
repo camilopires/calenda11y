@@ -1,7 +1,7 @@
 /**
  * Maintenance mode: while it's on, visitors without the password see one
  * "down for maintenance" page; admin, the scheduler, webhooks, email links,
- * sponsor management, display settings and feeds keep working. The setting
+ * sponsor management, display settings, feeds and robots.txt keep working. The setting
  * is global, so each test starts from a known state and restores it.
  */
 import type { Page } from '@playwright/test';
@@ -171,6 +171,10 @@ test.describe('maintenance mode', () => {
     expect((await request.get('/feeds/all.ics')).status()).toBe(200);
     expect((await request.get('/events/lisbon-inclusive-design-meetup.ics')).status()).toBe(200);
     expect((await request.get('/settings')).status()).toBe(200);
+    // A 5xx robots.txt makes Google pause crawling the whole site.
+    const robots = await request.get('/robots.txt');
+    expect(robots.status()).toBe(200);
+    expect(await robots.text()).toContain('Sitemap: ');
     expect((await request.post('/api/cron/tick')).status()).toBe(401);
     expect(
       (await request.post('/api/cron/tick', { headers: { authorization: `Bearer ${CRON_SECRET}` } })).status(),

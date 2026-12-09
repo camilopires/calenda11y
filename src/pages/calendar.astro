@@ -81,6 +81,7 @@ const listQs = keep.toString();
 
 <BaseLayout
   hasErrors={hasErrors}
+  canonical={Astro.url.search ? undefined : '/calendar'}
   title={`Month view: ${formatMonthYear(month)}`}
   nav="calendar"
   crumbLabel="Month view"

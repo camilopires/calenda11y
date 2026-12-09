@@ -100,7 +100,8 @@ export const maintenanceState = createMaintenanceReader(
 
 // Paths that keep working during maintenance: admin, the scheduler and
 // webhooks, links people get by email, sponsors managing what they pay,
-// display settings, feeds, and the site's own files.
+// display settings, feeds, the site's own files, and robots.txt (a 5xx
+// there makes search engines stop crawling the whole site).
 const SKIP_EXACT = new Set([
   '/admin',
   '/api/resend/webhook',
@@ -117,6 +118,7 @@ const SKIP_EXACT = new Set([
   '/sponsor/thanks',
   '/settings',
   '/favicon.svg',
+  '/robots.txt',
   '/maintenance',
 ]);
 const SKIP_UNDER = ['/admin', '/api/cron', '/feeds', '/_astro'];

@@ -86,6 +86,41 @@ export async function listAllEvents(filters: Filters, c: Clock = clock()): Promi
   throw new Error(`More than ${MAX_COMPLETE_ROWS} events matched; refusing to return a truncated list`);
 }
 
+/** At most this many events in the sitemap (the protocol allows 50,000 URLs in one file). */
+export const MAX_SITEMAP_EVENTS = 45_000;
+const SITEMAP_KEEP_DAYS = 365;
+
+/**
+ * Events for the sitemap: published (not cancelled) and not ended more than a
+ * year ago. Read in chunks until one comes back short; throws only when there
+ * are more than `max`, so a sitemap is never silently cut off.
+ */
+export async function sitemapEvents({
+  clock: c = clock(),
+  chunk = CHUNK_SIZE,
+  max = MAX_SITEMAP_EVENTS,
+}: { clock?: Clock; chunk?: number; max?: number } = {}): Promise<Array<{ slug: string; updated_at: string }>> {
+  const since = new Date(Date.parse(c.now) - SITEMAP_KEEP_DAYS * 86_400_000).toISOString();
+  const out: Array<{ slug: string; updated_at: string }> = [];
+  for (let offset = 0; ; offset += chunk) {
+    const rows = unwrap(
+      await db()
+        .from('public_events')
+        .select('slug,updated_at')
+        .eq('status', 'approved')
+        .gte('end_instant', since)
+        .order('end_instant', { ascending: true })
+        .order('id', { ascending: true })
+        .range(offset, offset + chunk - 1),
+      'supabase',
+      'reading sitemap events',
+    ) as Array<{ slug: string; updated_at: string }>;
+    out.push(...rows);
+    if (out.length > max) throw new Error(`More than ${max} events for the sitemap; refusing to cut it short`);
+    if (rows.length < chunk) return out;
+  }
+}
+
 export async function getEventBySlug(slug: string): Promise<PublicEvent | null> {
   if (!/^[a-z0-9-]{1,120}$/.test(slug)) return null;
   return unwrapMaybe(

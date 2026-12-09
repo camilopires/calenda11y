@@ -52,7 +52,13 @@ const countries = await countryCounts();
 const topCountries = [...countries].sort((a, b) => b.upcoming - a.upcoming).slice(0, 8);
 ---
 
-<BaseLayout hasErrors={hasErrors} title="Subscribe to events" nav="subscribe" crumbLabel="Subscribe">
+<BaseLayout
+  hasErrors={hasErrors}
+  canonical="/subscribe"
+  title="Subscribe to events"
+  nav="subscribe"
+  crumbLabel="Subscribe"
+>
   <div class="page-head">
     <h1>Subscribe to events</h1>
     <p class="lede">Get new accessibility events in your calendar app, a feed reader, or your inbox.</p>
