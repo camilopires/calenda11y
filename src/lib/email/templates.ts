@@ -175,13 +175,22 @@ export function reportForAdmins(
   e: { id: string; title: string; lang?: string | null },
   reason: string,
   details: string | null,
+  /** The report's id and the sections it corrects, if it suggests corrections. */
+  correction: { id: string; sections: string[] } | null = null,
 ): EmailContent {
-  return renderEmail(`Problem reported: ${e.title}`, 'Someone reported a problem with an event', [
-    { type: 'p', text: ['Event: "', titleOf(e), '".'] },
-    { type: 'p', text: `Reason: ${reason}.` },
-    ...(details ? [{ type: 'p' as const, text: `Details: ${details}` }] : []),
-    { type: 'link', text: 'See open reports', href: url('/admin/reports') },
-  ]);
+  return renderEmail(
+    `${correction ? 'Correction suggested' : 'Problem reported'}: ${e.title}`,
+    correction ? 'Someone suggested a correction to an event' : 'Someone reported a problem with an event',
+    [
+      { type: 'p', text: ['Event: "', titleOf(e), '".'] },
+      { type: 'p', text: `Reason: ${reason}.` },
+      ...(correction ? [{ type: 'p' as const, text: `They corrected: ${correction.sections.join(', ')}.` }] : []),
+      ...(details ? [{ type: 'p' as const, text: `Details: ${details}` }] : []),
+      correction
+        ? { type: 'link', text: 'Review the correction', href: url(`/admin/reports/${correction.id}`) }
+        : { type: 'link', text: 'See open reports', href: url('/admin/reports') },
+    ],
+  );
 }
 
 /** An event as the person who reported a problem with it saw it. */
@@ -210,6 +219,42 @@ export function reportResolved(e: ReportedEvent): EmailContent {
       type: 'p',
       text: ['Thank you for telling us about a problem with "', titleOf(e), '". We have now dealt with it.'],
     },
+    { type: 'link', text: 'See the event', href: url(`/events/${e.slug}`) },
+  ]);
+}
+
+/** An admin used every correction someone suggested. `sections` names the parts that changed. */
+export function correctionApproved(e: ReportedEvent, sections: string[]): EmailContent {
+  return renderEmail(`Your correction is live: ${e.title}`, 'Your correction is live', [
+    { type: 'p', text: ['Thank you for correcting "', titleOf(e), '". We have updated the event.'] },
+    { type: 'p', text: `We changed: ${sections.join(', ')}.` },
+    { type: 'link', text: 'See the event', href: url(`/events/${e.slug}`) },
+  ]);
+}
+
+/** An admin used some of the corrections someone suggested. */
+export function correctionPartlyApproved(e: ReportedEvent, sections: string[]): EmailContent {
+  return renderEmail(`We used part of your correction: ${e.title}`, 'We used part of your correction', [
+    { type: 'p', text: ['Thank you for correcting "', titleOf(e), '". We used some of your changes.'] },
+    { type: 'p', text: `We changed: ${sections.join(', ')}. We left the rest as it was.` },
+    { type: 'link', text: 'See the event', href: url(`/events/${e.slug}`) },
+  ]);
+}
+
+/** An admin turned a correction down. The reason is the admin's own words. */
+export function correctionDeclined(e: ReportedEvent, reason: string | null): EmailContent {
+  return renderEmail(`We did not make your correction: ${e.title}`, 'We did not make your correction', [
+    {
+      type: 'p',
+      text: [
+        'Thank you for suggesting a correction to "',
+        titleOf(e),
+        reason
+          ? '". We checked it and did not change the event, for this reason:'
+          : '". We checked it and did not change the event.',
+      ],
+    },
+    ...(reason ? [{ type: 'p' as const, text: reason }] : []),
     { type: 'link', text: 'See the event', href: url(`/events/${e.slug}`) },
   ]);
 }

@@ -1,9 +1,11 @@
+import { randomUUID } from 'node:crypto';
 import { adminEmails } from '../admin/admins.ts';
 import { db } from '../db.ts';
 import { queued, sendNow } from '../email/outbox.ts';
 import { reportForAdmins, reportReceived, reportResolved } from '../email/templates.ts';
 import { ServiceError, unwrap } from '../result.ts';
 import { LIMITS, allow } from '../security/ratelimit.ts';
+import { sectionLabels, type Correction } from './correction.ts';
 import type { FieldErrors } from './errors.ts';
 import { isEmail } from './event.ts';
 
@@ -36,14 +38,26 @@ export async function createReport(
   event: { id: string; title: string; slug: string; lang?: string | null },
   v: ReportValues,
   nonce: string,
+  correction: Correction | null = null,
 ): Promise<'created' | 'already_submitted'> {
+  const id = randomUUID();
   const reasonText = REPORT_REASONS[v.reason as ReportReason];
   const prefix = `report:${nonce}:`;
   // Shares the site-wide limit on admin notices with new submissions.
   const notifyOk = await allow(LIMITS.adminNotifyGlobal, 'admin-notify');
   if (!notifyOk) console.warn('[report] admin notice limit reached; the report is saved without an email');
   const emails = (notifyOk ? await adminEmails() : []).map((to) =>
-    queued('admin_report', `${prefix}${to}`, to, reportForAdmins(event, reasonText, v.details || null)),
+    queued(
+      'admin_report',
+      `${prefix}${to}`,
+      to,
+      reportForAdmins(
+        event,
+        reasonText,
+        v.details || null,
+        correction && { id, sections: sectionLabels(correction.sections) },
+      ),
+    ),
   );
   // The address isn't verified, so it gets a few receipts a day at most.
   const receipt = !!v.email && (await allow(LIMITS.reportAckPerRecipient, `report:${v.email.toLowerCase()}`));
@@ -51,11 +65,13 @@ export async function createReport(
   if (receipt) emails.push(queued('report_received', `${prefix}reporter`, v.email, reportReceived(event)));
   const { error } = await db().rpc('create_report', {
     p_report: {
+      id,
       event_id: event.id,
       reason: v.reason,
       details: v.details,
       reporter_email: v.email,
       receipt_sent: receipt,
+      correction,
     },
     p_nonce: nonce,
     p_emails: emails,
@@ -73,7 +89,8 @@ export async function createReport(
 /**
  * Marks a report as dealt with, and tells the reporter if they were sent a
  * receipt (so the follow-ups to one address are limited like the receipts).
- * Returns false if it was already dealt with.
+ * Returns false if it was already dealt with. Corrections need a decision
+ * instead (see lib/admin/corrections.ts), and the database refuses them here.
  */
 export async function resolveReport(id: string, adminId: string): Promise<boolean> {
   const row = unwrap(
@@ -107,4 +124,9 @@ export async function resolveReport(id: string, adminId: string): Promise<boolea
     }
   }
   return resolved;
+}
+
+/** Opens a report again. False if it can't be: it's already open, or its correction has changed the event. */
+export async function reopenReport(id: string): Promise<boolean> {
+  return unwrap(await db().rpc('reopen_report', { p_id: id }), 'supabase', 'reopening report') as boolean;
 }

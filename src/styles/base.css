@@ -1211,6 +1211,28 @@ input[readonly] {
   padding-inline-start: var(--space-5);
 }
 
+/* ---------- Suggested corrections: each section, before and after ---------- */
+
+.correction {
+  padding-block: var(--space-4);
+  border-block-start: 1px solid var(--c-border);
+}
+
+.correction:last-of-type {
+  border-block-end: 1px solid var(--c-border);
+}
+
+.correction dd {
+  margin: 0;
+  min-inline-size: 0;
+  overflow-wrap: anywhere;
+}
+
+/* Keeps the paragraphs of a long description apart. */
+.correction dd p {
+  white-space: pre-line;
+}
+
 /* ---------- Admin ---------- */
 
 .admin-bar {

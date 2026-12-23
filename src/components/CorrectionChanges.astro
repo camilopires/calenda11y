@@ -1,0 +1,113 @@
+---
+/**
+ * The sections a correction changes, each with its details before and after.
+ * With `choose`, each has a tick box for an admin to accept it.
+ */
+import { fieldId } from '../lib/forms/errors';
+import {
+  SECTIONS,
+  describeSection,
+  type Correction,
+  type Line,
+  type SectionKey,
+  type SectionState,
+} from '../lib/forms/correction';
+import type { EventFormValues } from '../lib/forms/event';
+
+interface Props {
+  correction: Correction;
+  /** What to call the details before and after. */
+  labels: { before: string; after: string };
+  choose?: {
+    /** The event's form values and state now, which may have moved on since. */
+    now: EventFormValues;
+    states: Map<SectionKey, SectionState>;
+    ticked: ReadonlySet<SectionKey>;
+    /** The error message about these choices, if there is one. */
+    errorId?: string | undefined;
+  };
+  /** Shows a "Change" button for each section (a form's check page), sending this step. */
+  change?: { step: string; action: string };
+}
+const { correction: c, labels, choose, change } = Astro.props;
+
+interface Row {
+  term: string;
+  lines: Line[];
+  lang: string;
+}
+const sections = c.sections.map((key) => {
+  const state = choose?.states.get(key);
+  const before = { lines: describeSection(key, c.before), lang: c.lang.before };
+  const rows: Row[] = [
+    ...(state === 'stale' ? [{ term: 'When they sent this', ...before }] : []),
+    choose
+      ? { term: labels.before, lines: describeSection(key, choose.now), lang: choose.now.lang }
+      : { term: labels.before, ...before },
+    { term: labels.after, lines: describeSection(key, c.after), lang: c.lang.after },
+  ];
+  return { key, label: SECTIONS[key].label, state, rows };
+});
+// The first control of each section, to go back to.
+const FIELD: Partial<Record<SectionKey, string>> = {
+  types: 'type',
+  topics: 'topic',
+  when: 'timing',
+  where: 'format',
+  cfp: 'cfp_url',
+};
+const firstTick = sections.find((s) => s.state !== 'already')?.key;
+---
+
+{sections.map((s) => (
+  <div class="correction flow-tight">
+    <h3>{s.label}</h3>
+    {s.state === 'stale' && (
+      <p>
+        <strong>This has been edited since they sent it.</strong> Check the suggestion is still right before you tick
+        it.
+      </p>
+    )}
+    <dl class="details-list">
+      {s.rows.map((r) => (
+        <>
+          <dt>{r.term}</dt>
+          <dd>
+            {r.lines.map((l) => (
+              <p lang={l.own ? r.lang : undefined}>{l.text}</p>
+            ))}
+          </dd>
+        </>
+      ))}
+    </dl>
+    {choose &&
+      (s.state === 'already' ? (
+        <p>The event already says this.</p>
+      ) : (
+        <div class="choice">
+          <input
+            type="checkbox"
+            id={s.key === firstTick ? fieldId('section') : `${fieldId('section')}-${s.key}`}
+            name="section"
+            value={s.key}
+            checked={choose.ticked.has(s.key)}
+            aria-describedby={choose.errorId}
+          />
+          <label for={s.key === firstTick ? fieldId('section') : `${fieldId('section')}-${s.key}`}>
+            Make this change<span class="visually-hidden"> ({s.label})</span>
+          </label>
+        </div>
+      ))}
+    {change && (
+      <button
+        type="submit"
+        name="step"
+        value={change.step}
+        formaction={`${change.action}#${fieldId(FIELD[s.key] ?? s.key)}`}
+        class="button--secondary"
+      >
+        Change<span class="visually-hidden"> {s.label.toLowerCase()}</span>
+      </button>
+    )}
+  </div>
+))}

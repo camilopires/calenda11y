@@ -89,8 +89,9 @@ const formOf = (sections: readonly SectionKey[]): Array<keyof EventFormValues> =
 const recordOf = (sections: readonly SectionKey[]): Array<keyof EventRecord> =>
   sections.flatMap((s) => [...SECTIONS[s].record]);
 
-/** Just the event's details, from any row that includes them. */
-export const pickRecord = (row: EventRecord): EventRecord => pick(row, recordOf(sectionKeys)) as EventRecord;
+/** Just the event's details, from any row that includes them. An imported event can lack some the form requires. */
+export const pickRecord = (row: { [K in keyof EventRecord]: EventRecord[K] | null }): EventRecord =>
+  pick(row as EventRecord, recordOf(sectionKeys)) as EventRecord;
 
 // ---------------------------------------------------------------------------
 // Comparing

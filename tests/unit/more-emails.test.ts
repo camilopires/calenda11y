@@ -58,3 +58,43 @@ describe('emails to the person who added an event', () => {
     expect(e.text).toContain('We changed some of its details.');
   });
 });
+
+import {
+  correctionApproved,
+  correctionDeclined,
+  correctionPartlyApproved,
+  reportForAdmins,
+} from '../../src/lib/email/templates.ts';
+
+describe('emails about suggested corrections', () => {
+  it('tells the person what changed, linking to the event', () => {
+    const e = correctionApproved(event, ['When', 'Where']);
+    expect(e.subject).toBe('Your correction is live: Encontro A11y');
+    expect(e.html).toContain('<span lang="pt">Encontro A11y</span>');
+    expect(e.text).toContain('We changed: When, Where.');
+    expect(e.text).toMatch(/\/events\/encontro-a11y\n/);
+  });
+
+  it('says when only part of it was used', () => {
+    const e = correctionPartlyApproved(event, ['When']);
+    expect(e.subject).toBe('We used part of your correction: Encontro A11y');
+    expect(e.text).toContain('We changed: When. We left the rest as it was.');
+  });
+
+  it('says when it was not made, with the reason if there is one', () => {
+    expect(correctionDeclined(event, 'The date is right.').text).toMatch(/for this reason:\s+The date is right\./);
+    const e = correctionDeclined(event, null);
+    expect(e.text).toContain('We checked it and did not change the event.');
+    expect(e.text).not.toContain('reason');
+  });
+
+  it('links admins straight to a correction, naming what it corrects', () => {
+    const e = reportForAdmins({ ...event, id: 'e1' }, 'Some details are wrong', null, { id: 'r1', sections: ['When'] });
+    expect(e.subject).toBe('Correction suggested: Encontro A11y');
+    expect(e.text).toContain('They corrected: When.');
+    expect(e.text).toMatch(/\/admin\/reports\/r1\n/);
+    const plain = reportForAdmins({ ...event, id: 'e1' }, 'Spam', 'Look');
+    expect(plain.subject).toBe('Problem reported: Encontro A11y');
+    expect(plain.text).toMatch(/\/admin\/reports\n/);
+  });
+});

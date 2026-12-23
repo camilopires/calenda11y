@@ -1,0 +1,340 @@
+---
+import AdminLayout from '../../../layouts/AdminLayout.astro';
+import ChoiceGroup from '../../../components/ChoiceGroup.astro';
+import CorrectionChanges from '../../../components/CorrectionChanges.astro';
+import ErrorSummary from '../../../components/ErrorSummary.astro';
+import Field from '../../../components/Field.astro';
+import { requireAdmin, takeDraft } from '../../../lib/admin/auth';
+import {
+  OUTCOMES,
+  approveCorrection,
+  closeAsAlreadyCorrect,
+  correctionStates,
+  declineCorrection,
+  getCorrection,
+  willEmailReporter,
+  type Decision,
+} from '../../../lib/admin/corrections';
+import { canNotifyEdit } from '../../../lib/admin/events';
+import { isSectionKey, type SectionKey } from '../../../lib/forms/correction';
+import type { FieldErrors } from '../../../lib/forms/errors';
+import { recordToForm } from '../../../lib/forms/event';
+import { REPORT_REASONS } from '../../../lib/forms/report';
+import { ServiceError } from '../../../lib/result';
+
+const guard = await requireAdmin(Astro, { keepDraft: true });
+if (!guard.ok) return guard.response;
+const id = Astro.params.id ?? '';
+const found = await getCorrection(id);
+if (!found) return Astro.rewrite('/404');
+let data = found;
+
+/** The sections still as the person saw them start ticked. */
+const openSections = (): Set<SectionKey> => {
+  const { correction, detail } = data;
+  if (!correction) return new Set();
+  return new Set([...correctionStates(correction, detail)].filter(([, s]) => s === 'open').map(([k]) => k));
+};
+
+let ticked = openSections();
+let version = data.detail.event.version;
+let notifySubmitter = false;
+let reason = '';
+let view: 'review' | 'decline' = 'review';
+let errors: FieldErrors = {};
+const general: string[] = [];
+let editInstead = false;
+let restored = false;
+let restoredStep = '';
+
+let form = guard.form;
+if (!form && Astro.request.method === 'GET') {
+  // Bring back what the admin had chosen if their session expired while sending it.
+  form = await takeDraft(Astro);
+  restored = form !== null;
+}
+
+if (form) {
+  const step = String(form.get('step') ?? '');
+  const sentVersion = Number(form.get('version'));
+  if (step === 'approve') {
+    ticked = new Set(form.getAll('section').filter(isSectionKey));
+    notifySubmitter = form.get('notify_submitter') === 'yes';
+  }
+  reason = String(form.get('reason') ?? '').trim();
+  if (step === 'decline' || step === 'decline-check') view = 'decline';
+
+  if (restored) {
+    restoredStep = step;
+    // Nothing is saved until they choose to again. An old version is kept, so
+    // a change to the event since then is still noticed.
+    if (Number.isInteger(sentVersion) && sentVersion > 0) version = sentVersion;
+  } else {
+    let result: Decision | undefined;
+    let done = '';
+    if (step === 'approve' && data.correction) {
+      try {
+        const r = await approveCorrection(
+          { ...data, correction: data.correction },
+          guard.admin.userId,
+          [...ticked],
+          sentVersion,
+          notifySubmitter,
+        );
+        if (r.status === 'none_chosen')
+          errors = { section: 'Tick at least one change to make, or decline the correction' };
+        else if (r.status === 'invalid') {
+          general.push(...Object.values(r.errors));
+          editInstead = true;
+        } else {
+          result = r.status;
+          if (r.status === 'done') done = r.outcome;
+        }
+      } catch (err) {
+        // The database refused the details themselves (a broken rule or bad
+        // value). Anything else is a fault, not something to edit around.
+        if (!(err instanceof ServiceError) || !/^2[23]/.test(err.code ?? '')) throw err;
+        console.error('[corrections] the database refused a correction', err);
+        general.push(`These changes can't be saved as they are (${err.message}).`);
+        editInstead = true;
+      }
+    } else if (step === 'already-correct') {
+      result = await closeAsAlreadyCorrect(data, guard.admin.userId, sentVersion);
+      done = 'already_correct';
+    } else if (step === 'decline') {
+      if (reason.length > 2000) errors = { reason: 'The reason must be 2,000 characters or fewer' };
+      else {
+        result = await declineCorrection(data, guard.admin.userId, reason);
+        done = 'declined';
+      }
+    }
+    if (result === 'done') return Astro.redirect(`/admin/reports?done=${done}&id=${id}`, 303);
+    if (result) {
+      const latest = await getCorrection(id);
+      if (!latest) return Astro.rewrite('/404');
+      data = latest;
+      version = data.detail.event.version;
+      if (result === 'already_resolved') {
+        general.push('Someone else has already dealt with this correction. Nothing you chose was saved.');
+        view = 'review';
+      } else {
+        const open = openSections();
+        ticked = new Set([...ticked].filter((s) => open.has(s)));
+        general.push(
+          'Someone else changed this event while you were working on it. The latest details are shown below. Check them, then choose again.',
+        );
+      }
+    }
+  }
+}
+
+const { report, correction, detail } = data;
+const e = detail.event;
+const resolved = report.resolved_at !== null;
+if (resolved) view = 'review';
+const states = correction ? correctionStates(correction, detail) : null;
+const allAlready = !!states && [...states.values()].every((s) => s === 'already');
+const isPublic = e.status === 'approved' || e.status === 'cancelled';
+const emails = willEmailReporter(data);
+const title = view === 'decline' ? 'Decline this correction?' : `Correction: ${e.title}`;
+---
+
+<AdminLayout
+  title={title}
+  admin={guard.admin}
+  current="reports"
+  hasErrors={Object.keys(errors).length > 0 || general.length > 0}
+  breadcrumbs={[
+    { href: '/admin/reports', label: 'Reports' },
+    ...(view === 'decline' ? [{ href: `/admin/reports/${id}`, label: `Correction: ${e.title}` }] : []),
+  ]}
+>
+  {view === 'decline' ? (
+    <>
+      <div class="page-head">
+        <h1 tabindex="-1" data-focus-on-load>
+          Decline this correction?
+        </h1>
+        <p class="lede">
+          "<span lang={e.lang}>{e.title}</span>" stays as it is.
+          {emails ? ' We will email the person who suggested the correction.' : ''}
+        </p>
+      </div>
+      {restored && (
+        <div class="notice notice--important" role="status" tabindex="-1" data-focus-on-load>
+          <p>
+            You were signed out while declining this correction, so we kept your reason. Check it, then choose "Decline
+            correction".
+          </p>
+        </div>
+      )}
+      <ErrorSummary errors={errors} />
+      <form method="post" class="flow" novalidate>
+        <Field
+          name="reason"
+          label="Reason"
+          type="textarea"
+          rows={4}
+          value={reason}
+          error={errors.reason}
+          maxlength={2000}
+          hint={
+            emails
+              ? 'We include this in the email, so write it for the person who suggested the correction.'
+              : 'Only admins see this. The person who suggested the correction will not get an email.'
+          }
+        />
+        <div class="button-row">
+          <button type="submit" name="step" value="decline" class="button--danger">
+            Decline correction
+          </button>
+          <a class="link-standalone" href={`/admin/reports/${id}`}>
+            Go back without declining
+          </a>
+        </div>
+      </form>
+    </>
+  ) : (
+    <>
+      <div class="page-head">
+        <h1>
+          Correction: <span lang={e.lang}>{e.title}</span>
+        </h1>
+        <p class="lede">{REPORT_REASONS[report.reason]}.</p>
+      </div>
+      <ErrorSummary errors={errors} general={general} />
+      {editInstead && (
+        <p>
+          You can leave out the change that causes this, or <a href={`/admin/events/${e.id}#edit`}>edit the event</a>{' '}
+          yourself and then decline the correction.
+        </p>
+      )}
+      {restoredStep === 'approve' && !resolved && (
+        <div class="notice notice--important" role="status" tabindex="-1" data-focus-on-load>
+          <p>
+            You were signed out while approving, so we kept your choices. Check them, then choose "Approve ticked
+            changes".
+          </p>
+        </div>
+      )}
+      <section aria-labelledby="about" class="flow">
+        <h2 id="about">About this correction</h2>
+        <dl class="details-list">
+          <dt>Event</dt>
+          <dd>
+            <a href={`/admin/events/${e.id}`}>See it in admin</a>
+            {isPublic && (
+              <>
+                {' '}
+                or <a href={`/events/${e.slug}`}>on the site</a>
+              </>
+            )}
+            {!isPublic && '. It is not on the site at the moment.'}
+          </dd>
+          <dt>Sent</dt>
+          <dd>{new Date(report.created_at).toUTCString()}</dd>
+          <dt>From</dt>
+          <dd>
+            {report.reporter_email ?? 'They left no email address'}
+            {report.reporter_email &&
+              !resolved &&
+              (emails ? '. We will email them your decision.' : '. They will not be emailed about this decision.')}
+          </dd>
+          <dt>Their note</dt>
+          <dd>{report.details ?? 'None'}</dd>
+          {report.outcome && (
+            <>
+              <dt>Decision</dt>
+              <dd>
+                {OUTCOMES[report.outcome]}, {new Date(report.resolved_at!).toUTCString()}
+              </dd>
+            </>
+          )}
+          {report.decline_reason && (
+            <>
+              <dt>Reason</dt>
+              <dd>{report.decline_reason}</dd>
+            </>
+          )}
+        </dl>
+      </section>
+
+      <section aria-labelledby="changes" class="flow">
+        <h2 id="changes">Suggested changes</h2>
+        {!correction || !states ? (
+          <>
+            <p>
+              The suggested changes can't be shown, because they weren't saved in a form this page can read.
+              {!resolved && ' You can only decline this correction.'}
+            </p>
+            {!resolved && (
+              <form method="post">
+                <button type="submit" name="step" value="decline-check" class="button--secondary">
+                  Decline
+                </button>
+              </form>
+            )}
+          </>
+        ) : resolved ? (
+          <CorrectionChanges correction={correction} labels={{ before: 'Before', after: 'Suggested' }} />
+        ) : (
+          <form method="post" class="flow" novalidate>
+            <input type="hidden" name="version" value={version} />
+            {allAlready ? (
+              <p>The event already has all of these details, so there is nothing to change.</p>
+            ) : (
+              <p>Untick any change you don't want. Nothing changes on the site until you approve.</p>
+            )}
+            {errors.section && (
+              <p class="field-error" id="f-section-error">
+                <span class="visually-hidden">Error: </span>
+                {errors.section}
+              </p>
+            )}
+            <CorrectionChanges
+              correction={correction}
+              labels={{ before: 'Now', after: 'Suggested' }}
+              choose={{
+                now: recordToForm(e),
+                states,
+                ticked,
+                errorId: errors.section ? 'f-section-error' : undefined,
+              }}
+            />
+            {!allAlready && canNotifyEdit(detail) && (
+              <ChoiceGroup
+                name="notify_submitter"
+                legend="Tell the person who added the event"
+                type="checkbox"
+                value={notifySubmitter ? ['yes'] : []}
+                options={[
+                  {
+                    value: 'yes',
+                    label: 'Email them about these changes',
+                    hint: 'We tell them which parts changed, like "When" or "Where".',
+                  },
+                ]}
+              />
+            )}
+            <div class="button-row">
+              {allAlready ? (
+                <button type="submit" name="step" value="already-correct">
+                  Close as already correct
+                </button>
+              ) : (
+                <>
+                  <button type="submit" name="step" value="approve">
+                    Approve ticked changes
+                  </button>
+                  <button type="submit" name="step" value="decline-check" class="button--secondary">
+                    Decline
+                  </button>
+                </>
+              )}
+            </div>
+          </form>
+        )}
+      </section>
+    </>
+  )}
+</AdminLayout>
