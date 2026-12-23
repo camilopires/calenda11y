@@ -2,12 +2,19 @@
 import BaseLayout from '../../layouts/BaseLayout.astro';
 import CheckAnswers from '../../components/CheckAnswers.astro';
 import ChoiceGroup from '../../components/ChoiceGroup.astro';
+import CorrectionChanges from '../../components/CorrectionChanges.astro';
 import ErrorSummary from '../../components/ErrorSummary.astro';
+import EventFields from '../../components/EventFields.astro';
 import Field from '../../components/Field.astro';
+import { draftCorrection, readDraft, type ReportDraft } from '../../lib/forms/reportDraft';
+import { makeCorrection, pickRecord, validateSections, type Correction } from '../../lib/forms/correction';
 import type { FieldErrors } from '../../lib/forms/errors';
+import { readEventForm, recordToForm, type EventFormValues, type EventRecord } from '../../lib/forms/event';
 import {
   REPORT_REASONS,
+  canCorrect,
   createReport,
+  validateDescription,
   validateReport,
   type ReportReason,
   type ReportValues,
@@ -21,8 +28,15 @@ if (!event) return Astro.rewrite('/404');
 const PURPOSE = `report:${event.id}`;
 const action = `/report/${event.slug}`;
 
-let view: 'form' | 'check' | 'done' = 'form';
-let values: ReportValues = { reason: '', details: '', email: '' };
+/** The event's details to correct. A one-day event leaves the end date blank, so moving it takes one change. */
+function toForm(saved: EventRecord): EventFormValues {
+  const f = recordToForm(saved);
+  return { ...f, end_date: f.end_date === f.start_date ? '' : f.end_date };
+}
+
+let view: 'form' | 'correct' | 'check' | 'done' = 'form';
+let draft: ReportDraft = { values: { reason: '', details: '', email: '' } };
+let correction: Correction | null = null;
 let errors: FieldErrors = {};
 const general: string[] = [];
 let payload = '';
@@ -31,46 +45,95 @@ let already = false;
 if (Astro.request.method === 'POST') {
   const form = await Astro.request.formData();
   const step = String(form.get('step') ?? 'check');
-  if (step === 'check') {
-    values = {
-      reason: String(form.get('reason') ?? ''),
-      details: String(form.get('details') ?? '').trim(),
-      email: String(form.get('email') ?? '').trim(),
+  const sent = verifyPayload<ReportDraft | ReportValues>(PURPOSE, String(form.get('payload') ?? ''));
+  if (sent) draft = readDraft(sent.data);
+  if (step === 'check' || step === 'check-to-correct') {
+    draft = {
+      ...draft,
+      describe: step === 'check' && draft.describe,
+      values: {
+        reason: String(form.get('reason') ?? ''),
+        details: String(form.get('details') ?? '').trim(),
+        email: String(form.get('email') ?? '').trim(),
+      },
     };
-    errors = validateReport(values);
-    if (!Object.keys(errors).length) {
-      view = 'check';
-      payload = signPayload(PURPOSE, values);
-    }
-  } else {
-    const draft = verifyPayload<ReportValues>(PURPOSE, String(form.get('payload') ?? ''));
-    if (!draft) general.push('Something went wrong with your answers. Please fill in the form again.');
-    else if (step === 'edit') values = draft.data;
-    else if (step === 'confirm') {
-      if (!(await allow(LIMITS.reportPerIp, clientIp(Astro.request, Astro.clientAddress)))) {
-        values = draft.data;
+    const correcting = canCorrect(draft.values.reason) && !draft.describe;
+    errors =
+      canCorrect(draft.values.reason) && draft.describe
+        ? validateDescription(draft.values)
+        : validateReport(draft.values);
+    if (!Object.keys(errors).length) view = correcting ? 'correct' : 'check';
+  } else if (!sent) {
+    general.push('Something went wrong with your answers. Please fill in the form again.');
+  } else if (step === 'edit-correction') {
+    view = 'correct';
+  } else if (step === 'correct' || step === 'describe') {
+    draft = { ...draft, corrected: readEventForm(form) };
+    if (step === 'describe') {
+      draft.describe = true;
+      errors = validateDescription(draft.values);
+      if (!Object.keys(errors).length) view = 'check';
+    } else if (draft.saved && draft.corrected) {
+      correction = makeCorrection(draft.saved, draft.corrected);
+      const checked = correction && validateSections(draft.corrected, correction.sections);
+      if (!checked) {
+        view = 'correct';
         general.push(
-          'You have sent a lot of reports from this connection in the last hour. Wait an hour and try again.',
+          'You haven\'t changed anything. Correct what\'s wrong, or choose "Describe the problem instead" at the end of the form.',
         );
-      } else {
-        already = (await createReport(event, draft.data, draft.nonce)) === 'already_submitted';
-        view = 'done';
-      }
+      } else if (!checked.ok) {
+        view = 'correct';
+        errors = checked.errors;
+      } else view = 'check';
+    }
+  } else if (step === 'confirm') {
+    correction = draftCorrection(draft);
+    // Checked again: the signed field also travels on pages with errors, so
+    // it only shows the answers came from here, not that they passed.
+    const checked = correction && draft.corrected && validateSections(draft.corrected, correction.sections);
+    errors =
+      canCorrect(draft.values.reason) && !correction ? validateDescription(draft.values) : validateReport(draft.values);
+    if (Object.keys(errors).length) {
+      if (canCorrect(draft.values.reason)) draft = { ...draft, describe: !correction };
+    } else if (checked && !checked.ok) {
+      view = 'correct';
+      errors = checked.errors;
+    } else if (!(await allow(LIMITS.reportPerIp, clientIp(Astro.request, Astro.clientAddress)))) {
+      view = 'check';
+      general.push('You have sent a lot of reports from this connection in the last hour. Wait an hour and try again.');
+    } else {
+      already = (await createReport(event, draft.values, sent.nonce, correction)) === 'already_submitted';
+      view = 'done';
     }
   }
+  // Going back to correct it after all.
+  if (view === 'correct') draft = { ...draft, describe: false, saved: draft.saved ?? pickRecord(event) };
+  payload = signPayload<ReportDraft>(PURPOSE, draft, view === 'check' && step === 'confirm' ? sent?.nonce : undefined);
 }
+
+const { values } = draft;
+const heading = {
+  form: 'Report a problem or suggest a correction',
+  correct: 'Correct the details',
+  check: correction ? 'Check your correction' : 'Check your report',
+  done: correction ? 'Correction sent' : 'Report sent',
+}[view];
 ---
 
 <BaseLayout
   hasErrors={Object.keys(errors).length > 0 || general.length > 0}
-  title={view === 'check' ? 'Check your report' : view === 'done' ? 'Report sent' : 'Report a problem'}
+  title={heading}
   breadcrumbs={[{ href: `/events/${event.slug}`, label: event.title }]}
   noindex
 >
   {view === 'done' ? (
     <div class="notice notice--success flow-tight" tabindex="-1" data-focus-on-load>
-      <h1>{already ? 'You have already sent this report' : 'Report sent'}</h1>
-      <p>Thank you. A person will look at it and fix the event if needed.</p>
+      <h1>{already ? `You have already sent this ${correction ? 'correction' : 'report'}` : heading}</h1>
+      <p>
+        {correction
+          ? 'Thank you. A person will check it before anything changes on the site.'
+          : 'Thank you. A person will look at it and fix the event if needed.'}
+      </p>
       <p>If you gave your email address, we will email you when we have dealt with it.</p>
       <p>
         <a href={`/events/${event.slug}`}>Go back to {event.title}</a>
@@ -80,14 +143,26 @@ if (Astro.request.method === 'POST') {
     <>
       <div class="page-head">
         <h1 tabindex="-1" data-focus-on-load>
-          Check your report
+          {heading}
         </h1>
         <p class="lede">
           About <span lang={event.lang}>{event.title}</span>.
         </p>
       </div>
+      <ErrorSummary errors={{}} general={general} />
       <form method="post" action={action} class="flow">
         <input type="hidden" name="payload" value={payload} />
+        {correction && (
+          <>
+            <h2>Your corrections</h2>
+            <CorrectionChanges
+              correction={correction}
+              labels={{ before: 'Now', after: 'Your correction' }}
+              change={{ step: 'edit-correction', action }}
+            />
+            <h2>About your correction</h2>
+          </>
+        )}
         <CheckAnswers
           action={action}
           rows={[
@@ -98,7 +173,46 @@ if (Astro.request.method === 'POST') {
         />
         <div class="button-row">
           <button type="submit" name="step" value="confirm">
-            Send report
+            {correction ? 'Send correction' : 'Send report'}
+          </button>
+        </div>
+      </form>
+    </>
+  ) : view === 'correct' && draft.saved ? (
+    <>
+      <div class="page-head">
+        <h1 tabindex="-1" data-focus-on-load>
+          Correct the details
+        </h1>
+        <p class="lede">
+          Change what's wrong with <span lang={event.lang}>{event.title}</span>, and leave the rest as it is.
+        </p>
+      </div>
+      <ErrorSummary
+        errors={errors}
+        general={general}
+        targets={{ timing: 'f-timing', format: 'f-format', price: 'f-price', access: 'f-access' }}
+      />
+      {values.reason === 'access_problem' && (
+        <p>
+          You can skip to the <a href="#f-access">access provisions</a>, further down this form.
+        </p>
+      )}
+      <form method="post" action={action} class="flow" novalidate>
+        <input type="hidden" name="payload" value={payload} />
+        <EventFields
+          values={draft.corrected ?? toForm(draft.saved)}
+          errors={errors}
+          saved={recordToForm(draft.saved)}
+          correcting
+        />
+        <p>You'll be able to check your corrections before you send them.</p>
+        <div class="button-row">
+          <button type="submit" name="step" value="correct">
+            Continue
+          </button>
+          <button type="submit" name="step" value="describe" class="button--secondary">
+            Describe the problem instead
           </button>
         </div>
       </form>
@@ -106,14 +220,14 @@ if (Astro.request.method === 'POST') {
   ) : (
     <>
       <div class="page-head">
-        <h1>Report a problem</h1>
+        <h1>{heading}</h1>
         <p class="lede">
           Tell us what's wrong with <span lang={event.lang}>{event.title}</span>.
         </p>
       </div>
       <ErrorSummary errors={errors} general={general} />
       <form method="post" action={action} class="flow" novalidate>
-        <input type="hidden" name="step" value="check" />
+        {payload && <input type="hidden" name="payload" value={payload} />}
         <ChoiceGroup
           name="reason"
           legend="What is the problem?"
@@ -131,7 +245,7 @@ if (Astro.request.method === 'POST') {
           value={values.details}
           error={errors.details}
           maxlength={2000}
-          hint="For example, the right date or a working link."
+          hint="For example, a link that shows the right date. If some details are wrong, you can correct them in the next step."
         />
         <Field
           name="email"
@@ -143,7 +257,14 @@ if (Astro.request.method === 'POST') {
           hint="Only if you'd like us to reply."
         />
         <div class="button-row">
-          <button type="submit">Continue</button>
+          <button type="submit" name="step" value="check">
+            Continue
+          </button>
+          {draft.describe && (
+            <button type="submit" name="step" value="check-to-correct" class="button--secondary">
+              Correct the details instead
+            </button>
+          )}
         </div>
       </form>
     </>

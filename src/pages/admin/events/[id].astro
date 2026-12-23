@@ -409,7 +409,7 @@ const STATUS: Record<string, string> = {
         <h2 id="edit">Edit details</h2>
         <form method="post" class="flow" novalidate>
           <input type="hidden" name="version" value={version} />
-          <EventFields values={values} errors={errors} />
+          <EventFields values={values} errors={errors} saved={recordToForm(e)} />
           {canNotifyEdit(detail) && (
             <ChoiceGroup
               name="notify_submitter"

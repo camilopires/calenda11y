@@ -17,9 +17,9 @@ Test each of the journeys below with:
 3. [ ] Subscribe to a feed: follow the instructions for one calendar app.
 4. [ ] Add an event: make a mistake on purpose, fix it from the error summary, change an answer on the check page, and send it.
 5. [ ] Sign up for emails, confirm from the email, change your choices, then unsubscribe (from the email link and from the page).
-6. [ ] Report a problem with an event.
+6. [ ] Report a problem with an event. Then suggest a correction to one: change a date, change an answer on the check page, and send it.
 7. [ ] Sponsor: choose a tier, complete Stripe Checkout in test mode, and add a profile with a logo. Note any barriers in Stripe's own pages for the statement.
-8. [ ] Admin: sign in from an email link, publish and reject an event, accept changes from an import, and run an import source.
+8. [ ] Admin: sign in from an email link, publish and reject an event, accept changes from an import, approve part of a suggested correction, decline another, and run an import source.
 
 ## For each journey, check
 

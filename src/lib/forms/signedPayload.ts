@@ -5,6 +5,9 @@
  */
 import { hmac, randomToken, safeEqual } from '../security/tokens.ts';
 
+/** Room for two copies of the longest event description in any script (a correction carries both). */
+const MAX_PAYLOAD = 400_000;
+
 export interface Signed<T> {
   data: T;
   nonce: string;
@@ -16,7 +19,7 @@ export function signPayload<T>(purpose: string, data: T, nonce: string = randomT
 }
 
 export function verifyPayload<T>(purpose: string, token: string | null | undefined): Signed<T> | null {
-  if (!token || token.length > 200_000) return null;
+  if (!token || token.length > MAX_PAYLOAD) return null;
   const dot = token.lastIndexOf('.');
   if (dot < 1) return null;
   const body = token.slice(0, dot);

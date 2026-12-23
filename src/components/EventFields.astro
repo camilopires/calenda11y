@@ -12,6 +12,7 @@ import {
   FORMATS,
   TOPIC_LABELS,
   TYPE_LABELS,
+  countryName,
 } from '../lib/events/model';
 import { allCountries } from '../lib/events/countries';
 import { timeZones } from '../lib/events/tz';
@@ -19,10 +20,21 @@ import { timeZones } from '../lib/events/tz';
 interface Props {
   values: EventFormValues;
   errors: FieldErrors;
+  /** The saved event, when the form changes one. Its choices are always offered, even if they aren't in our lists. */
+  saved?: EventFormValues;
+  /** Someone is suggesting corrections: a detail the event never had isn't required. */
+  correcting?: boolean;
 }
-const { values: v, errors: e } = Astro.props;
+const { values: v, errors: e, saved, correcting = false } = Astro.props;
 const countries = await allCountries();
 const zones = timeZones();
+
+/** Without an option for the saved value, the browser would quietly send a different one. */
+const withSaved = (options: Array<{ value: string; label: string }>, value: string | undefined, label: string) =>
+  value && !options.some((o) => o.value === value) ? [...options, { value, label }] : options;
+const required = (field: keyof EventFormValues) => !correcting || !saved || saved[field].length > 0;
+// An online event has no place, but needs one if that changes.
+const placeRequired = (['country', 'city'] as const).filter((f) => saved?.format === 'online' || required(f)).join(' ');
 ---
 
 <fieldset class="flow form-section">
@@ -44,7 +56,7 @@ const zones = timeZones();
     legend="What kind of event is it?"
     hint="Choose all that apply."
     type="checkbox"
-    required
+    required={required('types')}
     inline
     value={v.types}
     error={e.type}
@@ -76,14 +88,18 @@ const zones = timeZones();
     value={v.lang}
     error={e.lang}
     required
-    options={LANGUAGES.map((l) => ({ value: l, label: languageName(l) }))}
+    options={withSaved(
+      LANGUAGES.map((l) => ({ value: l, label: languageName(l) })),
+      saved?.lang,
+      saved ? languageName(saved.lang) : '',
+    )}
   />
   <Field
     name="organiser"
     label="Who is running it"
     value={v.organiser}
     error={e.organiser}
-    required
+    required={required('organiser')}
     maxlength={LIMITS.organiser}
     autocomplete="organization"
   />
@@ -94,7 +110,7 @@ const zones = timeZones();
     inputmode="url"
     value={v.url}
     error={e.url}
-    required
+    required={required('url')}
     hint="Where people can find out more or sign up, starting with https://"
     autocomplete="url"
   />
@@ -162,7 +178,11 @@ const zones = timeZones();
     hint="The time zone of the times above. For online events, choose the organiser's time zone."
     options={[
       { value: '', label: 'Choose a time zone' },
-      ...zones.map((z) => ({ value: z, label: z.replace(/_/g, ' ') })),
+      ...withSaved(
+        zones.map((z) => ({ value: z, label: z.replace(/_/g, ' ') })),
+        saved?.timezone,
+        saved?.timezone.replace(/_/g, ' ') ?? '',
+      ),
     ]}
   />
 </fieldset>
@@ -178,7 +198,7 @@ const zones = timeZones();
     error={e.format}
     options={FORMATS.map((f) => ({ value: f, label: FORMAT_LABELS[f] }))}
   />
-  <div class="flow" data-reveal="format" data-reveal-values="in_person hybrid" data-reveal-required="country city">
+  <div class="flow" data-reveal="format" data-reveal-values="in_person hybrid" data-reveal-required={placeRequired}>
     <Field
       name="country"
       label="Country"
@@ -188,7 +208,14 @@ const zones = timeZones();
       hint="Only needed if people can attend in person."
       hintWithoutScript
       showOptional={false}
-      options={[{ value: '', label: 'Choose a country' }, ...countries.map((c) => ({ value: c.code, label: c.name }))]}
+      options={[
+        { value: '', label: 'Choose a country' },
+        ...withSaved(
+          countries.map((c) => ({ value: c.code, label: c.name })),
+          saved?.country,
+          saved ? countryName(saved.country) : '',
+        ),
+      ]}
       autocomplete="country"
     />
     <Field

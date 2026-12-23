@@ -3,6 +3,7 @@
  * The sections a correction changes, each with its details before and after.
  * With `choose`, each has a tick box for an admin to accept it.
  */
+import Abbreviated from './Abbreviated.astro';
 import { fieldId } from '../lib/forms/errors';
 import {
   SECTIONS,
@@ -74,7 +75,7 @@ const firstTick = sections.find((s) => s.state !== 'already')?.key;
           <dt>{r.term}</dt>
           <dd>
             {r.lines.map((l) => (
-              <p lang={l.own ? r.lang : undefined}>{l.text}</p>
+              <p lang={l.own ? r.lang : undefined}>{l.own ? l.text : <Abbreviated text={l.text} />}</p>
             ))}
           </dd>
         </>

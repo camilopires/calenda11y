@@ -244,3 +244,239 @@ test.describe('reviewing a correction', () => {
     expect((await page.request.get(`/admin/reports/${plain!.id}`)).status()).toBe(404);
   });
 });
+
+test.describe('suggesting a correction', () => {
+  test.beforeEach(async ({ page }) => {
+    await ownIp(page);
+    clearOutbox();
+  });
+
+  const choose = async (page: Page, reason: RegExp, details = '', email = '') => {
+    await page.getByRole('radio', { name: reason }).check();
+    await page.getByLabel(/^Details/).fill(details);
+    await page.getByLabel(/^Your email address/).fill(email);
+    await page.getByRole('button', { name: 'Continue' }).click();
+  };
+  const WRONG = /Some details are wrong/;
+  const reportsFor = async (eventId: string) =>
+    (await service().from('event_reports').select('*').eq('event_id', eventId)).data!;
+
+  test('from the event page to the site, once an admin approves it', async ({ page }) => {
+    await ensureAdmin();
+    const event = await publishedEvent();
+    const to = `reporter-${uniq()}@example.test`;
+    await page.goto(`/events/${event.slug}`);
+    await page.getByRole('link', { name: 'Report a problem or suggest a correction' }).click();
+    await choose(page, WRONG, 'It says so on their website.', to);
+
+    await expect(page.getByRole('heading', { name: 'Correct the details' })).toBeFocused();
+    await expect(page.getByLabel('Event name')).toHaveValue(event.title);
+    await expectNoAxeViolations(page, 'correct the details');
+    expect(await smallTargets(page)).toEqual([]);
+    await page.getByLabel('Summary').fill('Conversas curtas.');
+    await page.getByLabel('Start time').fill('10:30');
+    await page.getByRole('button', { name: 'Continue' }).focus();
+    await page.keyboard.press('Enter');
+
+    await expect(page.getByRole('heading', { name: 'Check your correction' })).toBeFocused();
+    await expect(page.locator('.correction h3')).toHaveText(['Summary', 'When']);
+    await expect(page.locator('.correction [lang="pt"]')).toHaveText(['Added for a test.', 'Conversas curtas.']);
+    await expect(page.locator('abbr[title]', { hasText: 'UTC' }).first()).toBeVisible();
+    await expectNoAxeViolations(page, 'check your correction');
+    expect(await smallTargets(page)).toEqual([]);
+    await page.getByRole('button', { name: 'Send correction' }).focus();
+    await page.keyboard.press('Enter');
+    await expect(page.getByRole('heading', { name: 'Correction sent' })).toBeVisible();
+    await expect(page.locator('.notice--success')).toBeFocused();
+    await expectNoAxeViolations(page, 'correction sent');
+
+    // Nothing has changed yet, and admins got a link to it.
+    expect((await eventRow(event.id)).summary).toBe('Added for a test.');
+    const [report] = await reportsFor(event.id);
+    expect(sentEmails().find((m) => m.to === to)!.subject).toContain('We got your report');
+    const notice = sentEmails().find((m) => m.subject.startsWith('Correction suggested'))!;
+    expect(notice.text).toContain('They corrected: Summary, When.');
+    expect(notice.text).toContain(`/admin/reports/${report!.id}`);
+
+    await signIn(page, await ensureAdmin(), `/admin/reports/${report!.id}`);
+    await page.getByRole('button', { name: 'Approve ticked changes' }).click();
+    await expect(page.getByText('Correction approved.')).toBeVisible();
+    await page.goto(`/events/${event.slug}`);
+    await expect(page.getByText('Conversas curtas.').first()).toBeVisible();
+    await expect(page.getByText(/10:30 to 11:00/).first()).toBeVisible();
+    expect(sentEmails().some((m) => m.to === to && m.subject.startsWith('Your correction is live'))).toBe(true);
+  });
+
+  test('works without JavaScript, and changing an answer keeps everything else', async ({ browser, baseURL }) => {
+    const event = await publishedEvent();
+    const context = await browser.newContext({ javaScriptEnabled: false, baseURL: baseURL! });
+    const page = await context.newPage();
+    await ownIp(page);
+    await page.goto(`/report/${event.slug}`);
+    await choose(page, WRONG, 'First note');
+    await page.getByLabel('Summary').fill('Conversas curtas.');
+    await page.getByRole('radio', { name: 'No, people need to pay' }).check();
+    await page.getByRole('button', { name: 'Continue' }).click();
+
+    // Back to the corrections, then to the first page, and forward again.
+    await page.getByRole('button', { name: 'Change summary' }).click();
+    await expect(page.getByLabel('Summary')).toHaveValue('Conversas curtas.');
+    await page.getByLabel('Summary').fill('Conversas longas.');
+    await page.getByRole('button', { name: 'Continue' }).click();
+    await page.getByRole('button', { name: 'Change details' }).click();
+    await page.getByLabel(/^Details/).fill('Second note');
+    await page.getByRole('button', { name: 'Continue' }).click();
+    await expect(page.getByLabel('Summary')).toHaveValue('Conversas longas.');
+    await expect(page.getByRole('radio', { name: 'No, people need to pay' })).toBeChecked();
+    await page.getByRole('button', { name: 'Continue' }).click();
+    await page.getByRole('button', { name: 'Send correction' }).click();
+    await expect(page.getByRole('heading', { name: 'Correction sent' })).toBeVisible();
+    const [report] = await reportsFor(event.id);
+    expect(report).toMatchObject({ details: 'Second note' });
+    expect(report!.correction.sections).toEqual(['summary', 'price']);
+    expect(report!.correction.after.summary).toBe('Conversas longas.');
+    await context.close();
+  });
+
+  test('sending the form unchanged asks for a change or a description', async ({ page }) => {
+    const event = await publishedEvent();
+    await page.goto(`/report/${event.slug}`);
+    await choose(page, WRONG);
+    await page.getByRole('button', { name: 'Continue' }).click();
+    await expect(page.locator('.error-summary')).toBeFocused();
+    await expect(page.locator('.error-summary')).toContainText("You haven't changed anything");
+    await expect(page).toHaveTitle(/^Error: /);
+    await expectNoAxeViolations(page, 'nothing corrected');
+  });
+
+  test('someone who does not know the right details can describe the problem instead', async ({ page }) => {
+    const event = await publishedEvent();
+    await page.goto(`/report/${event.slug}`);
+    await choose(page, /access information is wrong/);
+    await page.getByRole('button', { name: 'Describe the problem instead' }).click();
+    // They gave no details, so we ask for some.
+    await expect(page.locator('.error-summary')).toContainText('Tell us what is wrong');
+    await page.locator('.error-summary').getByRole('link').click();
+    await expect(page.getByLabel(/^Details/)).toBeFocused();
+    await page.getByLabel(/^Details/).fill('The lift is broken.');
+    await page.getByRole('button', { name: 'Continue' }).click();
+    await expect(page.getByRole('heading', { name: 'Check your report' })).toBeVisible();
+    // They can still change their mind, and back again.
+    await page.getByRole('button', { name: 'Change details' }).click();
+    await page.getByRole('button', { name: 'Correct the details instead' }).click();
+    await expect(page.getByRole('heading', { name: 'Correct the details' })).toBeVisible();
+    await page.getByRole('button', { name: 'Describe the problem instead' }).click();
+    await page.getByRole('button', { name: 'Send report' }).click();
+    await expect(page.getByRole('heading', { name: 'Report sent' })).toBeVisible();
+    const [report] = await reportsFor(event.id);
+    expect(report).toMatchObject({ reason: 'access_problem', details: 'The lift is broken.', correction: null });
+  });
+
+  test('mistakes in the corrected details are explained', async ({ page }) => {
+    const event = await publishedEvent({ cfp_url: 'https://example.org/cfp', cfp_closes_on: inDays(25) });
+    await page.goto(`/report/${event.slug}`);
+    await choose(page, WRONG);
+    await page.getByLabel('Event name').fill('');
+    await page.getByLabel('Date', { exact: true }).fill(inDays(20));
+    await page.getByRole('button', { name: 'Continue' }).click();
+    const summary = page.locator('.error-summary');
+    await expect(summary.getByRole('link')).toHaveCount(2);
+    await expect(summary).toContainText('Enter the name of the event');
+    await summary.getByRole('link', { name: /last day to apply/ }).click();
+    await expect(page.getByLabel(/^Last day to apply/)).toBeFocused();
+  });
+
+  test("an incomplete import can be corrected without filling in what's missing", async ({ page }) => {
+    const event = await publishedEvent({
+      organiser: null,
+      url: null,
+      types: [],
+      timezone: 'Asia/Calcutta',
+      format: 'in_person',
+      country_code: 'IN',
+      city: null,
+    });
+    await page.goto(`/report/${event.slug}`);
+    await choose(page, WRONG);
+    // Only what the event already has is required, and its time zone is kept.
+    await expect(page.getByLabel('Event name')).toHaveAttribute('required', '');
+    for (const missing of [/^Who is running it/, /^Event website/, /^Town or city/])
+      await expect(page.getByLabel(missing)).not.toHaveAttribute('required');
+    await expect(page.getByLabel(/^Time zone/)).toHaveValue('Asia/Calcutta');
+    await page.getByLabel('Summary').fill('Conversas curtas.');
+    await page.getByRole('button', { name: 'Continue' }).click();
+    await expect(page.locator('.correction h3')).toHaveText(['Summary']);
+  });
+
+  test('an online event that is now in person needs a place', async ({ page }) => {
+    const event = await publishedEvent();
+    await page.goto(`/report/${event.slug}`);
+    await choose(page, WRONG);
+    await page.getByRole('radio', { name: 'In person', exact: true }).check();
+    await expect(page.getByLabel(/^Town or city/)).toHaveAttribute('required', '');
+    await page.getByRole('button', { name: 'Continue' }).click();
+    await expect(page.locator('.error-summary')).toContainText('Choose the country the event is in');
+  });
+
+  test("an admin's edit made meanwhile isn't mistaken for the person's correction", async ({ page }) => {
+    const event = await publishedEvent();
+    await page.goto(`/report/${event.slug}`);
+    await choose(page, WRONG);
+    await service().from('events').update({ organiser: 'Edited meanwhile' }).eq('id', event.id);
+    await page.getByLabel('Summary').fill('Conversas curtas.');
+    await page.getByRole('button', { name: 'Continue' }).click();
+    await expect(page.locator('.correction h3')).toHaveText(['Summary']);
+  });
+
+  test('the form reflows at 320px', async ({ page }) => {
+    const event = await publishedEvent();
+    await page.setViewportSize({ width: 320, height: 700 });
+    await page.goto(`/report/${event.slug}`);
+    await choose(page, WRONG);
+    expect(await overflow(page)).toBeLessThanOrEqual(0);
+    await page.getByLabel('Summary').fill('Superlongwordwithoutanybreaks'.repeat(5));
+    await page.getByRole('button', { name: 'Continue' }).click();
+    await expect(page.getByRole('heading', { name: 'Check your correction' })).toBeVisible();
+    expect(await overflow(page)).toBeLessThanOrEqual(0);
+  });
+
+  test("answers that failed the checks can't be sent by skipping the check page", async ({ page }) => {
+    const event = await publishedEvent();
+    const action = `/report/${event.slug}`;
+    const confirm = async () =>
+      page.request.post(action, {
+        headers: { origin: new URL(page.url()).origin },
+        form: { step: 'confirm', payload: await page.locator('input[name="payload"]').inputValue() },
+      });
+    // A bad email address on the first page.
+    await page.goto(action);
+    await choose(page, /spam/, '', 'nope');
+    expect(await (await confirm()).text()).toContain('Enter an email address in the right format');
+    // Nothing corrected and nothing described.
+    await page.goto(action);
+    await choose(page, WRONG);
+    expect(await (await confirm()).text()).toContain('Tell us what is wrong');
+    // A correction with a mistake in it.
+    await page.getByLabel('Event name').fill('');
+    await page.getByRole('button', { name: 'Continue' }).click();
+    expect(await (await confirm()).text()).toContain('Enter the name of the event');
+    expect(await reportsFor(event.id)).toEqual([]);
+  });
+
+  test('sending the same correction twice saves it once', async ({ page }) => {
+    const event = await publishedEvent();
+    await page.goto(`/report/${event.slug}`);
+    await choose(page, WRONG);
+    await page.getByLabel('Summary').fill('Conversas curtas.');
+    await page.getByRole('button', { name: 'Continue' }).click();
+    const payload = await page.locator('input[name="payload"]').inputValue();
+    await page.getByRole('button', { name: 'Send correction' }).click();
+    await expect(page.getByRole('heading', { name: 'Correction sent' })).toBeVisible();
+    const again = await page.request.post(`/report/${event.slug}`, {
+      headers: { origin: new URL(page.url()).origin },
+      form: { step: 'confirm', payload },
+    });
+    expect(await again.text()).toContain('You have already sent this correction');
+    expect(await reportsFor(event.id)).toHaveLength(1);
+  });
+});

@@ -19,6 +19,9 @@ export const REPORT_REASONS = {
 } as const;
 export type ReportReason = keyof typeof REPORT_REASONS;
 
+/** For these, we show the event's details to correct, unless they'd rather describe the problem. */
+export const canCorrect = (reason: string): boolean => reason === 'wrong_details' || reason === 'access_problem';
+
 export interface ReportValues {
   reason: string;
   details: string;
@@ -31,6 +34,13 @@ export function validateReport(v: ReportValues): FieldErrors {
   if (v.reason === 'other' && !v.details) errors.details = 'Tell us what the problem is';
   if (v.details.length > 2000) errors.details = 'Your description must be 2,000 characters or fewer';
   if (v.email && !isEmail(v.email)) errors.email = 'Enter an email address in the right format, like name@example.com';
+  return errors;
+}
+
+/** Someone chose to describe wrong details instead of correcting them, so the description is all we have. */
+export function validateDescription(v: ReportValues): FieldErrors {
+  const errors = validateReport(v);
+  if (!v.details && !errors.details) errors.details = 'Tell us what is wrong';
   return errors;
 }
 
