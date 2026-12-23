@@ -222,10 +222,19 @@ export type SectionsValidation = { ok: true; fields: Partial<EventRecord> } | { 
 /**
  * Checks some sections of an event, and gives their fields ready to save.
  * The rest aren't checked: an imported event can lack an organiser or a
- * type, and that mustn't stop someone correcting its date.
+ * type, and that mustn't stop someone correcting its date. `saved` is the
+ * event being corrected, for what they left alone inside these sections.
  */
-export function validateSections(values: EventFormValues, sections: readonly SectionKey[]): SectionsValidation {
-  const r = validateEvent({ ...VALID, ...pick(values, formOf(sections)) }, { now: new Date(), allowPast: true });
+export function validateSections(
+  values: EventFormValues,
+  sections: readonly SectionKey[],
+  saved: EventRecord,
+): SectionsValidation {
+  const checking = { ...VALID, ...pick(values, formOf(sections)) };
+  // The town can be missing too, so correcting just the venue mustn't need one.
+  const noTown = sections.includes('where') && saved.format !== 'online' && !saved.city && !tidy(values.city);
+  if (noTown) checking.city = VALID.title;
+  const r = validateEvent(checking, { now: new Date(), allowPast: true });
   const errors: FieldErrors = r.ok ? {} : { ...r.errors };
   // The one rule between sections: it's broken by changing either of them.
   if (
@@ -237,7 +246,30 @@ export function validateSections(values: EventFormValues, sections: readonly Sec
   )
     errors.cfp_closes_on = 'The last day to apply must be on or before the day the event starts';
   if (!r.ok || Object.keys(errors).length) return { ok: false, errors };
-  return { ok: true, fields: pick(r.record, recordOf(sections)) };
+  const fields = pick(r.record, recordOf(sections));
+  if (noTown) fields.city = null;
+  return {
+    ok: true,
+    fields: sections.includes('when') ? { ...fields, ...keptTimes(values, r.record, saved) } : fields,
+  };
+}
+
+/**
+ * The form shows times to the minute, and can't say which 01:30 is meant on
+ * the night the clocks go back. So a start or end left alone keeps its exact
+ * saved time, rather than one worked out again from the form.
+ */
+function keptTimes(values: EventFormValues, checked: EventRecord, saved: EventRecord): Partial<EventRecord> {
+  if (checked.all_day || saved.all_day || values.timezone !== saved.timezone) return {};
+  const was = recordToForm(saved);
+  const sameStart = values.start_date === was.start_date && values.start_time === was.start_time;
+  const sameEnd = (values.end_date || values.start_date) === was.end_date && values.end_time === was.end_time;
+  const times = {
+    starts_at: sameStart ? saved.starts_at : checked.starts_at,
+    ends_at: sameEnd ? saved.ends_at : checked.ends_at,
+  };
+  // Both within the repeated hour: only the worked-out pair is sure to be in order.
+  return Date.parse(times.ends_at!) > Date.parse(times.starts_at!) ? times : {};
 }
 
 /** The event's form values now, with the suggested ones for the chosen sections. */

@@ -241,6 +241,8 @@ test.describe('reviewing a correction', () => {
       .eq('reason', 'spam')
       .single();
     await signIn(page, await ensureAdmin());
+    await page.goto('/admin/reports?done=not-reopened');
+    await expect(page.locator('.notice--important', { hasText: "can't be opened again" })).toBeFocused();
     expect((await page.request.get(`/admin/reports/${plain!.id}`)).status()).toBe(404);
   });
 });
@@ -263,6 +265,8 @@ test.describe('suggesting a correction', () => {
 
   test('from the event page to the site, once an admin approves it', async ({ page }) => {
     await ensureAdmin();
+    // The whole suite shares the hourly limit on notices to admins, and this test needs one.
+    await service().from('rate_limits').delete().like('bucket', 'admin-notify:%');
     const event = await publishedEvent();
     const to = `reporter-${uniq()}@example.test`;
     await page.goto(`/events/${event.slug}`);
@@ -271,6 +275,10 @@ test.describe('suggesting a correction', () => {
 
     await expect(page.getByRole('heading', { name: 'Correct the details' })).toBeFocused();
     await expect(page.getByLabel('Event name')).toHaveValue(event.title);
+    // The event's own words are marked with its language; our labels aren't.
+    for (const own of ['Event name', 'Summary', /^More details/, /^Who is running it/, /^Access details/])
+      await expect(page.getByLabel(own)).toHaveAttribute('lang', 'pt');
+    await expect(page.getByLabel(/^Event website/)).not.toHaveAttribute('lang');
     await expectNoAxeViolations(page, 'correct the details');
     expect(await smallTargets(page)).toEqual([]);
     await page.getByLabel('Summary').fill('Conversas curtas.');
@@ -404,8 +412,9 @@ test.describe('suggesting a correction', () => {
       await expect(page.getByLabel(missing)).not.toHaveAttribute('required');
     await expect(page.getByLabel(/^Time zone/)).toHaveValue('Asia/Calcutta');
     await page.getByLabel('Summary').fill('Conversas curtas.');
+    await page.getByLabel(/^Venue and address/).fill('Community Hall');
     await page.getByRole('button', { name: 'Continue' }).click();
-    await expect(page.locator('.correction h3')).toHaveText(['Summary']);
+    await expect(page.locator('.correction h3')).toHaveText(['Summary', 'Where']);
   });
 
   test('an online event that is now in person needs a place', async ({ page }) => {

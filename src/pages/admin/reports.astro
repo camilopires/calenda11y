@@ -67,8 +67,13 @@ const corrected = (r: { correction: unknown }) => {
     <h1>Reports</h1>
     <p class="lede">Problems people have reported with events, and corrections they suggest.</p>
   </div>
-  {done && DONE[done] && (
-    <div class="notice notice--success flow-tight" role="status" tabindex="-1" data-focus-on-load>
+  {done && Object.hasOwn(DONE, done) && (
+    <div
+      class={`notice flow-tight ${done === 'not-reopened' ? 'notice--important' : 'notice--success'}`}
+      role="status"
+      tabindex="-1"
+      data-focus-on-load
+    >
       <p>{DONE[done]}</p>
       {canUndo && doneId && (
         <form method="post">

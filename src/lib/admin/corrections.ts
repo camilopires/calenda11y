@@ -145,7 +145,7 @@ export async function approveCorrection(
   const usable = correction.sections.filter((s) => states.get(s) !== 'already');
   const sections = usable.filter((s) => chosen.includes(s));
   if (!sections.length) return { status: 'none_chosen' };
-  const checked = validateSections(withSections(e, correction, sections), sections);
+  const checked = validateSections(withSections(e, correction, sections), sections, e);
   if (!checked.ok) return { status: 'invalid', errors: checked.errors };
 
   const record = applyFields(e, checked.fields);

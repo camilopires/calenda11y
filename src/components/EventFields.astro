@@ -32,6 +32,8 @@ const zones = timeZones();
 /** Without an option for the saved value, the browser would quietly send a different one. */
 const withSaved = (options: Array<{ value: string; label: string }>, value: string | undefined, label: string) =>
   value && !options.some((o) => o.value === value) ? [...options, { value, label }] : options;
+/** The language of the event's own words, which are already in the form when it changes a saved event. */
+const ownLang = saved && ((LANGUAGES as readonly string[]).includes(v.lang) ? v.lang : saved.lang);
 const required = (field: keyof EventFormValues) => !correcting || !saved || saved[field].length > 0;
 // An online event has no place, but needs one if that changes.
 const placeRequired = (['country', 'city'] as const).filter((f) => saved?.format === 'online' || required(f)).join(' ');
@@ -39,9 +41,18 @@ const placeRequired = (['country', 'city'] as const).filter((f) => saved?.format
 
 <fieldset class="flow form-section">
   <legend>About the event</legend>
-  <Field name="title" label="Event name" value={v.title} error={e.title} required maxlength={LIMITS.title} />
+  <Field
+    name="title"
+    lang={ownLang}
+    label="Event name"
+    value={v.title}
+    error={e.title}
+    required
+    maxlength={LIMITS.title}
+  />
   <Field
     name="summary"
+    lang={ownLang}
     label="Summary"
     type="textarea"
     rows={3}
@@ -74,6 +85,7 @@ const placeRequired = (['country', 'city'] as const).filter((f) => saved?.format
   />
   <Field
     name="description"
+    lang={ownLang}
     label="More details"
     type="textarea"
     value={v.description}
@@ -96,6 +108,7 @@ const placeRequired = (['country', 'city'] as const).filter((f) => saved?.format
   />
   <Field
     name="organiser"
+    lang={ownLang}
     label="Who is running it"
     value={v.organiser}
     error={e.organiser}
@@ -220,6 +233,7 @@ const placeRequired = (['country', 'city'] as const).filter((f) => saved?.format
     />
     <Field
       name="city"
+      lang={ownLang}
       label="Town or city"
       value={v.city}
       error={e.city}
@@ -229,7 +243,14 @@ const placeRequired = (['country', 'city'] as const).filter((f) => saved?.format
       maxlength={LIMITS.city}
       autocomplete="address-level2"
     />
-    <Field name="venue" label="Venue and address" value={v.venue} error={e.venue} maxlength={LIMITS.venue} />
+    <Field
+      name="venue"
+      lang={ownLang}
+      label="Venue and address"
+      value={v.venue}
+      error={e.venue}
+      maxlength={LIMITS.venue}
+    />
   </div>
 </fieldset>
 
@@ -258,6 +279,7 @@ const placeRequired = (['country', 'city'] as const).filter((f) => saved?.format
   />
   <Field
     name="access_notes"
+    lang={ownLang}
     label="Access details"
     type="textarea"
     rows={4}

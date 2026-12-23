@@ -75,7 +75,7 @@ if (Astro.request.method === 'POST') {
       if (!Object.keys(errors).length) view = 'check';
     } else if (draft.saved && draft.corrected) {
       correction = makeCorrection(draft.saved, draft.corrected);
-      const checked = correction && validateSections(draft.corrected, correction.sections);
+      const checked = correction && validateSections(draft.corrected, correction.sections, draft.saved);
       if (!checked) {
         view = 'correct';
         general.push(
@@ -90,7 +90,11 @@ if (Astro.request.method === 'POST') {
     correction = draftCorrection(draft);
     // Checked again: the signed field also travels on pages with errors, so
     // it only shows the answers came from here, not that they passed.
-    const checked = correction && draft.corrected && validateSections(draft.corrected, correction.sections);
+    const checked =
+      correction &&
+      draft.corrected &&
+      draft.saved &&
+      validateSections(draft.corrected, correction.sections, draft.saved);
     errors =
       canCorrect(draft.values.reason) && !correction ? validateDescription(draft.values) : validateReport(draft.values);
     if (Object.keys(errors).length) {

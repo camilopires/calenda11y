@@ -156,35 +156,75 @@ describe('validateSections', () => {
   it('checks only the given sections, so an incomplete event can still be corrected', () => {
     const saved = incomplete();
     const v = edit(saved, { title: 'Better name' });
-    expect(validateSections(v, ['title'])).toEqual({ ok: true, fields: { title: 'Better name' } });
-    expect(validateSections(v, ['organiser'])).toMatchObject({ ok: false });
+    expect(validateSections(v, ['title'], saved)).toEqual({ ok: true, fields: { title: 'Better name' } });
+    expect(validateSections(v, ['organiser'], saved)).toMatchObject({ ok: false });
   });
 
   it('gives errors under the names the form uses', () => {
     const bad = { ...full, title: '', types: [], topics: ['nope'], city: '', price: '', end_time: '10:00' };
-    const r = validateSections(bad, ['title', 'types', 'topics', 'where', 'price', 'when']);
+    const r = validateSections(bad, ['title', 'types', 'topics', 'where', 'price', 'when'], record());
     expect(r.ok).toBe(false);
     if (!r.ok) expect(Object.keys(r.errors).sort()).toEqual(['city', 'end_time', 'price', 'title', 'topic', 'type']);
   });
 
   it('accepts dates in the past, to correct events that have ended', () => {
-    expect(validateSections({ ...full, start_date: '2020-01-01' }, ['when']).ok).toBe(false); // the call closes after it
-    expect(validateSections({ ...full, start_date: '2020-01-01', cfp_closes_on: '' }, ['when']).ok).toBe(true);
+    expect(validateSections({ ...full, start_date: '2020-01-01' }, ['when'], record()).ok).toBe(false); // the call closes after it
+    expect(validateSections({ ...full, start_date: '2020-01-01', cfp_closes_on: '' }, ['when'], record()).ok).toBe(
+      true,
+    );
   });
 
   it('notices a call for speakers that would close after the start, whichever of the two changed', () => {
     const v = { ...full, start_date: '2031-11-10' };
     for (const s of [['when'], ['cfp'], ['when', 'cfp']] as SectionKey[][]) {
-      const r = validateSections(v, s);
+      const r = validateSections(v, s, record());
       expect(r.ok).toBe(false);
       if (!r.ok) expect(r.errors).toEqual({ cfp_closes_on: expect.stringMatching(/on or before the day/) });
     }
-    expect(validateSections(v, ['title']).ok).toBe(true);
+    expect(validateSections(v, ['title'], record()).ok).toBe(true);
   });
 
   it('gives the saved form of every section', () => {
-    const r = validateSections(full, [...sectionKeys]);
+    const other = record({ start_time: '09:00', end_time: '10:00' });
+    const r = validateSections(full, [...sectionKeys], other);
     expect(r).toEqual({ ok: true, fields: record() });
+  });
+});
+
+describe('details the person left alone inside a corrected section', () => {
+  it('keeps the exact start when only the end changes, odd seconds and repeated hours included', () => {
+    const saved = {
+      ...record({ timezone: 'Europe/London', cfp_url: '', cfp_closes_on: '' }),
+      // 01:30 for the second time that night, as the clocks go back.
+      starts_at: '2031-10-26T01:30:12.345+00:00',
+      ends_at: '2031-10-26T05:00:00+00:00',
+    };
+    const r = validateSections(edit(saved, { end_time: '06:00' }), ['when'], saved);
+    expect(r).toMatchObject({
+      ok: true,
+      fields: { starts_at: '2031-10-26T01:30:12.345+00:00', ends_at: '2031-10-26T06:00:00.000Z' },
+    });
+  });
+
+  it('keeps the exact end when only the start changes, but not once the time zone does', () => {
+    const saved = incomplete();
+    expect(validateSections(edit(saved, { start_time: '18:00' }), ['when'], saved)).toMatchObject({
+      fields: { starts_at: '2031-12-03T18:00:00.000Z', ends_at: '2031-12-03T20:30:59+00:00' },
+    });
+    expect(validateSections(edit(saved, { timezone: 'Europe/Paris' }), ['when'], saved)).toMatchObject({
+      fields: { starts_at: '2031-12-03T17:30:00.000Z', ends_at: '2031-12-03T19:30:00.000Z' },
+    });
+  });
+
+  it("doesn't ask for a town the event never had, unless it was online", () => {
+    const saved = incomplete();
+    const r = validateSections(edit(saved, { venue: 'Hall' }), ['where'], saved);
+    expect(r).toEqual({ ok: true, fields: { format: 'in_person', country_code: 'PT', city: null, venue: 'Hall' } });
+    const online = record({ format: 'online' });
+    const moved = edit(online, { format: 'in_person', country: 'PT' });
+    expect(validateSections(moved, ['where'], online)).toEqual({ ok: false, errors: { city: expect.any(String) } });
+    // Taking away a town it had is still a mistake.
+    expect(validateSections(edit(record(), { city: '' }), ['where'], record()).ok).toBe(false);
   });
 });
 
@@ -193,7 +233,7 @@ describe('applying a correction', () => {
     const saved = incomplete();
     const c = makeCorrection(saved, edit(saved, { title: 'Better name', venue: 'Hall', city: 'Porto' }))!;
     const values = withSections(saved, c, ['title']);
-    const r = validateSections(values, ['title']);
+    const r = validateSections(values, ['title'], saved);
     if (!r.ok) throw new Error(JSON.stringify(r.errors));
     expect(applyFields(saved, r.fields)).toEqual({ ...saved, title: 'Better name' });
   });
