@@ -2,49 +2,17 @@
  * Which parts of the event form an admin's edit changed, named as the form
  * names them, for the email to the person who added the event.
  */
+import { SECTIONS, sectionKeys } from '../forms/correction.ts';
 import { recordToForm, validateEvent, type EventRecord } from '../forms/event.ts';
-
-/** Each field's part of the form, in form order. Typed so a new field must be given one. */
-const SECTION: Record<keyof EventRecord, string> = {
-  title: 'Event name',
-  summary: 'Summary',
-  types: 'Kind of event',
-  topics: 'Topics',
-  description: 'More details',
-  lang: 'Language',
-  organiser: 'Who is running it',
-  url: 'Event website',
-  all_day: 'When',
-  start_date: 'When',
-  end_date: 'When',
-  starts_at: 'When',
-  ends_at: 'When',
-  timezone: 'When',
-  format: 'Where',
-  country_code: 'Where',
-  city: 'Where',
-  venue: 'Where',
-  price: 'Price',
-  captions: 'Access',
-  sign_language: 'Access',
-  step_free: 'Access',
-  quiet_room: 'Access',
-  hearing_loop: 'Access',
-  remote_attendance: 'Access',
-  access_notes: 'Access',
-  cfp_url: 'Call for speakers',
-  cfp_closes_on: 'Call for speakers',
-};
 
 export type Changes = { kind: 'sections'; list: string[] } | { kind: 'unchanged' } | { kind: 'unknown' };
 
 /** Compares two records made the same way (both through validateEvent). */
 export function changedSections(before: EventRecord | null, after: EventRecord): Changes {
   if (!before) return { kind: 'unknown' };
-  const list: string[] = [];
-  for (const [field, section] of Object.entries(SECTION) as Array<[keyof EventRecord, string]>) {
-    if (JSON.stringify(before[field]) !== JSON.stringify(after[field]) && !list.includes(section)) list.push(section);
-  }
+  const list = sectionKeys
+    .filter((s) => SECTIONS[s].record.some((k) => JSON.stringify(before[k]) !== JSON.stringify(after[k])))
+    .map((s) => SECTIONS[s].label);
   return list.length ? { kind: 'sections', list } : { kind: 'unchanged' };
 }
 
