@@ -1211,6 +1211,15 @@ input[readonly] {
   padding-inline-start: var(--space-5);
 }
 
+/* ---------- Report a problem ---------- */
+
+/* These two are corrected in the next step, so there's nothing to describe (canCorrect in lib/forms/report.ts).
+   A box with an error stays, so the link to it works. */
+.report-form:has(:is([value='wrong_details'], [value='access_problem']):checked)
+  .report-form__details:not(:has(.field--error)) {
+  display: none;
+}
+
 /* ---------- Suggested corrections: each section, before and after ---------- */
 
 .correction {

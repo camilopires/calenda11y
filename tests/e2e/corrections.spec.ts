@@ -255,7 +255,7 @@ test.describe('suggesting a correction', () => {
 
   const choose = async (page: Page, reason: RegExp, details = '', email = '') => {
     await page.getByRole('radio', { name: reason }).check();
-    await page.getByLabel(/^Details/).fill(details);
+    if (details) await page.getByLabel(/^Details/).fill(details);
     await page.getByLabel(/^Your email address/).fill(email);
     await page.getByRole('button', { name: 'Continue' }).click();
   };
@@ -271,7 +271,7 @@ test.describe('suggesting a correction', () => {
     const to = `reporter-${uniq()}@example.test`;
     await page.goto(`/events/${event.slug}`);
     await page.getByRole('link', { name: 'Report a problem or suggest a correction' }).click();
-    await choose(page, WRONG, 'It says so on their website.', to);
+    await choose(page, WRONG, '', to);
 
     await expect(page.getByRole('heading', { name: 'Correct the details' })).toBeFocused();
     await expect(page.getByLabel('Event name')).toHaveValue(event.title);
@@ -321,7 +321,7 @@ test.describe('suggesting a correction', () => {
     const page = await context.newPage();
     await ownIp(page);
     await page.goto(`/report/${event.slug}`);
-    await choose(page, WRONG, 'First note');
+    await choose(page, WRONG, '', 'first@example.test');
     await page.getByLabel('Summary').fill('Conversas curtas.');
     await page.getByRole('radio', { name: 'No, people need to pay' }).check();
     await page.getByRole('button', { name: 'Continue' }).click();
@@ -331,8 +331,8 @@ test.describe('suggesting a correction', () => {
     await expect(page.getByLabel('Summary')).toHaveValue('Conversas curtas.');
     await page.getByLabel('Summary').fill('Conversas longas.');
     await page.getByRole('button', { name: 'Continue' }).click();
-    await page.getByRole('button', { name: 'Change details' }).click();
-    await page.getByLabel(/^Details/).fill('Second note');
+    await page.getByRole('button', { name: 'Change your email address' }).click();
+    await page.getByLabel(/^Your email address/).fill('second@example.test');
     await page.getByRole('button', { name: 'Continue' }).click();
     await expect(page.getByLabel('Summary')).toHaveValue('Conversas longas.');
     await expect(page.getByRole('radio', { name: 'No, people need to pay' })).toBeChecked();
@@ -340,10 +340,64 @@ test.describe('suggesting a correction', () => {
     await page.getByRole('button', { name: 'Send correction' }).click();
     await expect(page.getByRole('heading', { name: 'Correction sent' })).toBeVisible();
     const [report] = await reportsFor(event.id);
-    expect(report).toMatchObject({ details: 'Second note' });
+    expect(report).toMatchObject({ details: null, reporter_email: 'second@example.test' });
     expect(report!.correction.sections).toEqual(['summary', 'price']);
     expect(report!.correction.after.summary).toBe('Conversas longas.');
     await context.close();
+  });
+
+  for (const javaScriptEnabled of [true, false])
+    test(`only problems that need describing ask for details, ${javaScriptEnabled ? 'with' : 'without'} JavaScript`, async ({
+      browser,
+      baseURL,
+    }) => {
+      const event = await publishedEvent();
+      const context = await browser.newContext({ javaScriptEnabled, baseURL: baseURL! });
+      const page = await context.newPage();
+      await page.goto(`/report/${event.slug}`);
+      const details = page.getByLabel(/^Details/);
+      await expect(details).toBeVisible();
+      for (const [reason, shown] of [
+        [WRONG, false],
+        [/cancelled or moved/, true],
+        [/access information is wrong/, false],
+        [/Something else/, true],
+      ] as const) {
+        await page.getByRole('radio', { name: reason }).check();
+        await expect(details).toBeVisible({ visible: shown });
+      }
+      // An error about the box keeps it on the page, so the link to it works.
+      await page.getByRole('button', { name: 'Continue' }).click();
+      await page.getByRole('radio', { name: WRONG }).check();
+      await page.locator('.error-summary').getByRole('link').click();
+      await expect(details).toBeInViewport();
+      await context.close();
+    });
+
+  test("text typed before choosing to correct isn't sent, but is there if they describe it after all", async ({
+    page,
+  }) => {
+    const event = await publishedEvent();
+    await page.goto(`/report/${event.slug}`);
+    // Too long, which must not cause an error about a box they can't see.
+    await page.getByLabel(/^Details/).evaluate((el: HTMLTextAreaElement) => (el.value = 'x'.repeat(2001)));
+    await choose(page, WRONG);
+    await expect(page.getByRole('heading', { name: 'Correct the details' })).toBeVisible();
+    await page.goto(`/report/${event.slug}`);
+    await page.getByLabel(/^Details/).fill('Typed first.');
+    await choose(page, WRONG);
+    await page.getByRole('button', { name: 'Describe the problem instead' }).click();
+    await expect(page.getByText('Typed first.')).toBeVisible();
+    await page.getByRole('button', { name: 'Change details' }).click();
+    await page.getByRole('button', { name: 'Correct the details instead' }).click();
+    await page.getByLabel('Summary').fill('Conversas curtas.');
+    await page.getByRole('button', { name: 'Continue' }).click();
+    await expect(page.getByRole('heading', { name: 'Check your correction' })).toBeVisible();
+    await expect(page.getByText('Typed first.')).toHaveCount(0);
+    await expect(page.getByRole('button', { name: 'Change details' })).toHaveCount(0);
+    await page.getByRole('button', { name: 'Send correction' }).click();
+    await expect(page.getByRole('heading', { name: 'Correction sent' })).toBeVisible();
+    expect((await reportsFor(event.id))[0]).toMatchObject({ details: null });
   });
 
   test('sending the form unchanged asks for a change or a description', async ({ page }) => {
@@ -362,7 +416,12 @@ test.describe('suggesting a correction', () => {
     await page.goto(`/report/${event.slug}`);
     await choose(page, /access information is wrong/);
     await page.getByRole('button', { name: 'Describe the problem instead' }).click();
-    // They gave no details, so we ask for some.
+    // Choosing this isn't a mistake, so there's no error until they leave it empty.
+    await expect(page.getByRole('heading', { name: 'Describe the problem' })).toBeFocused();
+    await expect(page.locator('.error-summary')).toHaveCount(0);
+    await expect(page.getByLabel(/^Details/)).toHaveAttribute('required', '');
+    await expectNoAxeViolations(page, 'describe the problem');
+    await page.getByRole('button', { name: 'Continue' }).click();
     await expect(page.locator('.error-summary')).toContainText('Tell us what is wrong');
     await page.locator('.error-summary').getByRole('link').click();
     await expect(page.getByLabel(/^Details/)).toBeFocused();

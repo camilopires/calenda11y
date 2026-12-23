@@ -41,6 +41,7 @@ let errors: FieldErrors = {};
 const general: string[] = [];
 let payload = '';
 let already = false;
+let askToDescribe = false;
 
 if (Astro.request.method === 'POST') {
   const form = await Astro.request.formData();
@@ -61,7 +62,8 @@ if (Astro.request.method === 'POST') {
     errors =
       canCorrect(draft.values.reason) && draft.describe
         ? validateDescription(draft.values)
-        : validateReport(draft.values);
+        : // The page hides the details box when they're correcting, so its text isn't checked or sent.
+          validateReport(correcting ? { ...draft.values, details: '' } : draft.values);
     if (!Object.keys(errors).length) view = correcting ? 'correct' : 'check';
   } else if (!sent) {
     general.push('Something went wrong with your answers. Please fill in the form again.');
@@ -71,8 +73,11 @@ if (Astro.request.method === 'POST') {
     draft = { ...draft, corrected: readEventForm(form) };
     if (step === 'describe') {
       draft.describe = true;
-      errors = validateDescription(draft.values);
-      if (!Object.keys(errors).length) view = 'check';
+      // With nothing to go on yet, the first page asks them to describe it.
+      if (draft.values.details) {
+        errors = validateDescription(draft.values);
+        if (!Object.keys(errors).length) view = 'check';
+      } else askToDescribe = true;
     } else if (draft.saved && draft.corrected) {
       correction = makeCorrection(draft.saved, draft.corrected);
       const checked = correction && validateSections(draft.corrected, correction.sections, draft.saved);
@@ -95,8 +100,8 @@ if (Astro.request.method === 'POST') {
       draft.corrected &&
       draft.saved &&
       validateSections(draft.corrected, correction.sections, draft.saved);
-    errors =
-      canCorrect(draft.values.reason) && !correction ? validateDescription(draft.values) : validateReport(draft.values);
+    const answers = correction ? { ...draft.values, details: '' } : draft.values;
+    errors = canCorrect(answers.reason) && !correction ? validateDescription(answers) : validateReport(answers);
     if (Object.keys(errors).length) {
       if (canCorrect(draft.values.reason)) draft = { ...draft, describe: !correction };
     } else if (checked && !checked.ok) {
@@ -106,7 +111,7 @@ if (Astro.request.method === 'POST') {
       view = 'check';
       general.push('You have sent a lot of reports from this connection in the last hour. Wait an hour and try again.');
     } else {
-      already = (await createReport(event, draft.values, sent.nonce, correction)) === 'already_submitted';
+      already = (await createReport(event, answers, sent.nonce, correction)) === 'already_submitted';
       view = 'done';
     }
   }
@@ -116,8 +121,9 @@ if (Astro.request.method === 'POST') {
 }
 
 const { values } = draft;
+const describing = !!draft.describe && canCorrect(values.reason);
 const heading = {
-  form: 'Report a problem or suggest a correction',
+  form: askToDescribe ? 'Describe the problem' : 'Report a problem or suggest a correction',
   correct: 'Correct the details',
   check: correction ? 'Check your correction' : 'Check your report',
   done: correction ? 'Correction sent' : 'Report sent',
@@ -171,7 +177,7 @@ const heading = {
           action={action}
           rows={[
             { label: 'What the problem is', value: REPORT_REASONS[values.reason as ReportReason], field: 'f-reason' },
-            { label: 'Details', value: values.details, field: 'f-details' },
+            ...(correction ? [] : [{ label: 'Details', value: values.details, field: 'f-details' }]),
             { label: 'Your email address', value: values.email, field: 'f-email' },
           ]}
         />
@@ -224,13 +230,15 @@ const heading = {
   ) : (
     <>
       <div class="page-head">
-        <h1>{heading}</h1>
+        <h1 tabindex={askToDescribe ? '-1' : undefined} data-focus-on-load={askToDescribe ? '' : undefined}>
+          {heading}
+        </h1>
         <p class="lede">
           Tell us what's wrong with <span lang={event.lang}>{event.title}</span>.
         </p>
       </div>
       <ErrorSummary errors={errors} general={general} />
-      <form method="post" action={action} class="flow" novalidate>
+      <form method="post" action={action} class:list={['flow', { 'report-form': !draft.describe }]} novalidate>
         {payload && <input type="hidden" name="payload" value={payload} />}
         <ChoiceGroup
           name="reason"
@@ -239,18 +247,25 @@ const heading = {
           required
           value={values.reason}
           error={errors.reason}
-          options={Object.entries(REPORT_REASONS).map(([value, label]) => ({ value, label }))}
+          options={Object.entries(REPORT_REASONS).map(([value, label]) => ({
+            value,
+            label,
+            ...(canCorrect(value) && !draft.describe && { hint: 'You can correct this in the next step.' }),
+          }))}
         />
-        <Field
-          name="details"
-          label="Details"
-          type="textarea"
-          rows={5}
-          value={values.details}
-          error={errors.details}
-          maxlength={2000}
-          hint="For example, a link that shows the right date. If some details are wrong, you can correct them in the next step."
-        />
+        <div class="report-form__details">
+          <Field
+            name="details"
+            label="Details"
+            type="textarea"
+            rows={5}
+            value={values.details}
+            error={errors.details}
+            required={describing}
+            maxlength={2000}
+            hint="For example, a link that shows the right date."
+          />
+        </div>
         <Field
           name="email"
           label="Your email address"
