@@ -15,6 +15,12 @@ const { sponsorNames = [] } = Astro.props;
       </p>
       <p>{t('footer.about')}</p>
       <p class="small muted">{t('footer.licence')}</p>
+      <p class="small">
+        {t('footer.by')} <a href="https://camilopires.co.uk">Camilo Pires</a>, {t('footer.builtWith')}{' '}
+        <span role="img" aria-label={t('footer.heart')}>
+          &#9829;&#xFE0E;
+        </span>
+      </p>
       {sponsorNames.length > 0 && (
         <>
           <h2 class="small">{t('footer.sponsors')}</h2>
