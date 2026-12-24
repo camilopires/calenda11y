@@ -218,6 +218,7 @@ test.describe('maintenance mode', () => {
   });
 
   test('admins turn it on and off, and set the password, in Settings', async ({ page, request }) => {
+    clearOutbox();
     await signIn(page, await ensureAdmin(), '/admin/settings');
     await expect(page.getByRole('heading', { level: 1, name: 'Settings' })).toBeVisible();
     await expectNoAxeViolations(page, 'admin settings');
@@ -261,6 +262,17 @@ test.describe('maintenance mode', () => {
     await page.getByRole('button', { name: 'Save maintenance mode' }).click();
     await expect(page.getByText('Maintenance mode is off.')).toBeVisible();
     expect((await request.get('/')).status()).toBe(200);
+
+    // Saving it unchanged isn't a change.
+    await page.getByRole('button', { name: 'Save maintenance mode' }).click();
+    await expect(page.getByText('Maintenance mode is off.')).toBeVisible();
+    const notices = sentEmails().filter((m) => m.to === 'admin@calenda11y.test' && /maintenance/i.test(m.subject));
+    expect(notices.map((m) => m.subject).sort()).toEqual([
+      'Maintenance mode is off',
+      'Maintenance mode is on',
+      'Maintenance password changed',
+    ]);
+    expect(JSON.stringify(notices)).not.toContain(PASSWORD);
   });
 
   test('the maintenance password is never kept in an admin draft', async ({ page, baseURL }) => {

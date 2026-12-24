@@ -86,12 +86,12 @@ describe('the list', () => {
   it('ignores capitals, and adding an address twice is fine', async () => {
     const email = `Twice-${tag}@example.test`;
     expect(await isTrusted(email)).toBe(false);
-    expect(await addTrusted(email, adminId)).toBe(true);
-    expect(await addTrusted(email.toLowerCase(), adminId)).toBe(true);
+    expect(await addTrusted(email, adminId)).toBe('added');
+    expect(await addTrusted(email.toLowerCase(), adminId)).toBe('already');
     expect(await isTrusted(email.toUpperCase())).toBe(true);
     const list = await listTrusted();
     expect((list as string[]).filter((e) => e.includes(`wice-${tag}`))).toEqual([email]);
-    expect(await removeTrusted(email.toLowerCase())).toBe(true);
+    expect(await removeTrusted(email.toLowerCase())).toBe('removed');
     expect(await isTrusted(email)).toBe(false);
     expect(await isTrusted('')).toBe(false);
   });
@@ -105,8 +105,8 @@ describe('the list', () => {
     } as unknown as SupabaseClient;
     expect(await isTrusted(trusted, down)).toBe(false);
     expect(await listTrusted(down)).toBe('error');
-    expect(await addTrusted(trusted, adminId, down)).toBe(false);
-    expect(await removeTrusted(trusted, down)).toBe(false);
+    expect(await addTrusted(trusted, adminId, down)).toBe('error');
+    expect(await removeTrusted(trusted, down)).toBe('error');
     expect(log).toHaveBeenCalledTimes(4);
     expect(JSON.stringify(log.mock.calls)).not.toContain(trusted);
     log.mockRestore();

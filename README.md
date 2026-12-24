@@ -121,7 +121,7 @@ Add sources in **Admin → Import sources**.
 
 ### Maintenance mode
 
-Admin → Settings switches maintenance mode on and off, and sets its password (only a scrypt hash is stored, in `site_settings`). While it's on, visitors see a "down for maintenance" page (503) unless they enter the password, which lets that browser use the site for 30 days. Admin, the scheduler, webhooks, emailed links, sponsor pages, display settings and feeds keep working. Each server instance re-reads the setting every 10 seconds. If it can't be read, the site stays open and the error is logged.
+Admin → Settings switches maintenance mode on and off, and sets its password (only a scrypt hash is stored, in `site_settings`). Admins are emailed when a setting or an import source changes. While it's on, visitors see a "down for maintenance" page (503) unless they enter the password, which lets that browser use the site for 30 days. Admin, the scheduler, webhooks, emailed links, sponsor pages, display settings and feeds keep working. Each server instance re-reads the setting every 10 seconds. If it can't be read, the site stays open and the error is logged.
 
 ### Place search (near me)
 

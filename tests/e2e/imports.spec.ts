@@ -1,5 +1,5 @@
 import { expect, expectNoAxeViolations, test } from '../a11y/fixtures.ts';
-import { ensureAdmin, ownIp, service, signIn, uniq } from './support.ts';
+import { clearOutbox, ensureAdmin, ownIp, sentEmails, service, signIn, uniq } from './support.ts';
 
 const CRON_SECRET = 'local-development-only-not-for-production';
 
@@ -59,6 +59,35 @@ test.describe('scheduled jobs and imports', () => {
     ).toBeVisible();
     await expectNoAxeViolations(page, 'jobs');
     await service().from('import_sources').update({ enabled: false }).eq('name', name);
+  });
+
+  test('admins are emailed when a source is added, changed or turned off, but not when nothing changed', async ({
+    page,
+  }) => {
+    clearOutbox();
+    const name = `Emailed ${uniq()}`;
+    await signIn(page, await ensureAdmin(), '/admin/sources/new');
+    await page.getByLabel('Name').fill(name);
+    await page.getByLabel('Feed address').fill('https://feed.calenda11y-test.invalid/secret-token.ics');
+    await page.getByRole('button', { name: 'Add source' }).click();
+    const edit = async (change: () => Promise<unknown>) => {
+      await page.goto('/admin/sources');
+      await page.getByRole('link', { name: new RegExp(`^${name}`) }).click();
+      await change();
+      await page.getByRole('button', { name: /^Save/ }).click();
+      await expect(page.getByText('Source saved.')).toBeVisible();
+    };
+    await expect(page.getByText('Source saved.')).toBeVisible();
+    await edit(async () => {});
+    await edit(() => page.getByLabel('Name').fill(`${name} B`));
+    await edit(() => page.getByLabel('Import from this source every 6 hours').uncheck());
+    const notices = sentEmails().filter((m) => m.to === 'admin@calenda11y.test' && m.subject.includes(name));
+    expect(notices.map((m) => m.subject).sort()).toEqual([
+      `Import source added: ${name}`,
+      `Import source changed: ${name} B`,
+      `Import source turned off: ${name} B`,
+    ]);
+    expect(JSON.stringify(notices)).not.toContain('secret-token');
   });
 
   test('an admin can accept changes from a source', async ({ page }) => {

@@ -283,6 +283,60 @@ export function problemsForAdmins(problems: Array<{ message: string; href: strin
   );
 }
 
+/** A change to the site's settings, as admins are told about it. Never holds a password or an import key. */
+export type SettingChange =
+  | { type: 'maintenance'; on: boolean }
+  | { type: 'password' }
+  | { type: 'trusted'; action: 'added' | 'removed'; email: string }
+  | { type: 'source'; action: 'added' | 'changed' | 'turned on' | 'turned off'; id: string; name: string };
+
+function describeChange(c: SettingChange): { subject: string; did: string; path: string } {
+  switch (c.type) {
+    case 'maintenance': {
+      const state = c.on ? 'on' : 'off';
+      return {
+        subject: `Maintenance mode is ${state}`,
+        did: `turned maintenance mode ${state}`,
+        path: '/admin/settings',
+      };
+    }
+    case 'password':
+      return {
+        subject: 'Maintenance password changed',
+        did: 'changed the maintenance password',
+        path: '/admin/settings',
+      };
+    case 'trusted':
+      return {
+        subject: `Trusted email ${c.action}`,
+        did: `${c.action} ${c.email} ${c.action === 'added' ? 'to' : 'from'} the trusted emails`,
+        path: '/admin/settings',
+      };
+    case 'source':
+      return {
+        subject: `Import source ${c.action}: ${c.name}`,
+        did: `${c.action} the import source "${c.name}"`,
+        path: `/admin/sources/${c.id}`,
+      };
+  }
+}
+
+/** Tells admins that a setting changed, who changed it and when. */
+export function settingChangedForAdmins(change: SettingChange, by: string, at: Date): EmailContent {
+  const { subject, did, path } = describeChange(change);
+  const when = `${new Intl.DateTimeFormat('en-GB', { dateStyle: 'long', timeStyle: 'short', timeZone: 'UTC' }).format(at)} UTC`;
+  return renderEmail(subject, 'A calenda11y setting changed', [
+    { type: 'p', text: `${by} ${did}.` },
+    { type: 'p', text: `This was on ${when}.` },
+    ...zoneBlocks([when]),
+    { type: 'link', text: 'See this setting', href: url(path) },
+    {
+      type: 'p',
+      text: "If you don't recognise this change, ask the other admins, then change it back.",
+    },
+  ]);
+}
+
 // ---------------------------------------------------------------------------
 // Digest emails
 // ---------------------------------------------------------------------------

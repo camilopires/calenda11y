@@ -1,10 +1,12 @@
 import type { Page } from '@playwright/test';
 import { expect, expectNoAxeViolations, test } from '../a11y/fixtures.ts';
 import {
+  clearOutbox,
   ensureAdmin,
   fillEventForm,
   insertPendingEvent,
   ownIp,
+  sentEmails,
   service,
   signIn,
   smallTargets,
@@ -63,6 +65,7 @@ test.describe('trusted emails', () => {
     await add.click();
     await expect(page.locator('.error-summary')).toContainText('254 characters or fewer');
 
+    clearOutbox();
     await page.getByLabel('Email address to trust').fill(email);
     await page.keyboard.press('Enter');
     await expect(page.getByText('Trusted email added.')).toBeVisible();
@@ -79,6 +82,21 @@ test.describe('trusted emails', () => {
     await page.getByRole('button', { name: `Remove ${email}` }).click();
     await expect(page.getByText('Trusted email removed.')).toBeVisible();
     await expect(page.getByText(email)).toHaveCount(0);
+    // Admins hear about each change, but not about the mistakes above.
+    const notices = sentEmails().filter((m) => m.to === 'admin@calenda11y.test' && m.text.includes(email));
+    expect(notices.map((m) => m.subject).sort()).toEqual(['Trusted email added', 'Trusted email removed']);
+  });
+
+  test("a saved change says when admins couldn't be emailed about it", async ({ page }) => {
+    const message = "at least one admin couldn't be emailed";
+    await signIn(page, await ensureAdmin(), '/admin/settings?saved=on&email=failed');
+    await expect(page.getByText(message)).toBeVisible();
+    await expectNoAxeViolations(page, 'settings saved without an email');
+    await page.goto('/admin/sources?saved=1&email=failed');
+    await expect(page.getByText(message)).toBeVisible();
+    await expectNoAxeViolations(page, 'source saved without an email');
+    await page.goto('/admin/settings?saved=on');
+    await expect(page.getByText(message)).toHaveCount(0);
   });
 
   test('a long address wraps at 320px, and a typed one comes back after signing in again', async ({ page }) => {

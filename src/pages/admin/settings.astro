@@ -6,6 +6,8 @@ import ErrorSummary from '../../components/ErrorSummary.astro';
 import Field from '../../components/Field.astro';
 import { requireAdmin, takeDraft } from '../../lib/admin/auth';
 import { readSiteSettings, saveSiteSettings, type SettingsChanges } from '../../lib/admin/settings';
+import { notifySettingChange } from '../../lib/admin/settingNotices';
+import type { SettingChange } from '../../lib/email/templates';
 import { isEmail } from '../../lib/forms/event';
 import { hashPassword } from '../../lib/security/password';
 import { MAX_TRUSTED_EMAIL, addTrusted, listTrusted, removeTrusted } from '../../lib/security/trusted';
@@ -27,6 +29,14 @@ const general: string[] = [];
 const message = (!guard.form && SAVED[Astro.url.searchParams.get('saved') ?? '']) || '';
 const NOT_SAVED = "That wasn't saved, because the database didn't answer. Try again in a few minutes.";
 const settings = await readSiteSettings();
+const emailFailed = !guard.form && Astro.url.searchParams.get('email') === 'failed';
+const { admin } = guard;
+
+/** Tells admins if something really changed, then reloads the page, so a reload can't save it again. */
+async function finish(saved: string, change: SettingChange | null) {
+  const told = !change || (await notifySettingChange(admin, change));
+  return Astro.redirect(`/admin/settings?saved=${saved}${told ? '' : '&email=failed'}`, 303);
+}
 const draft = guard.form ? null : await takeDraft(Astro);
 let trustedEmail = String(draft?.get('trusted_email') ?? '');
 
@@ -42,32 +52,44 @@ if (guard.form && (action === 'trust' || action === 'untrust')) {
       errors.trusted_email = 'Enter an email address in the right format, like name@example.com';
   }
   if (!errors.trusted_email) {
-    const saved = action === 'trust' ? await addTrusted(email, guard.admin.userId) : await removeTrusted(email);
-    if (saved)
-      return Astro.redirect(`/admin/settings?saved=${action === 'trust' ? 'trusted-added' : 'trusted-removed'}`, 303);
+    const result = action === 'trust' ? await addTrusted(email, admin.userId) : await removeTrusted(email);
+    if (result !== 'error')
+      return finish(
+        action === 'trust' ? 'trusted-added' : 'trusted-removed',
+        result === 'added' || result === 'removed' ? { type: 'trusted', action: result, email } : null,
+      );
     general.push(NOT_SAVED);
   }
 }
 const trusted = await listTrusted();
 
 if (guard.form && typeof settings === 'object') {
-  let change: { changes: SettingsChanges; saved: string } | null = null;
+  let change: { changes: SettingsChanges; saved: string; notice: SettingChange | null } | null = null;
   if (action === 'maintenance') {
     const on = String(guard.form.get('maintenance') ?? '');
     if (on !== 'on' && on !== 'off') errors.maintenance = 'Choose whether maintenance mode is on or off';
     else if (on === 'on' && !settings.hasPassword) errors.maintenance = 'Set a maintenance password first';
-    else change = { changes: { maintenance: on === 'on' }, saved: on };
+    else
+      change = {
+        changes: { maintenance: on === 'on' },
+        saved: on,
+        notice: settings.maintenance === (on === 'on') ? null : { type: 'maintenance', on: on === 'on' },
+      };
   } else if (action === 'password') {
     const password = String(guard.form.get('password') ?? '');
     if (password.length < MIN_PASSWORD) errors.password = `Enter a password of at least ${MIN_PASSWORD} characters`;
     else if (password.length > 200) errors.password = 'Enter a password of 200 characters or fewer';
-    else change = { changes: { maintenance_password_hash: await hashPassword(password) }, saved: 'password' };
+    else
+      change = {
+        changes: { maintenance_password_hash: await hashPassword(password) },
+        saved: 'password',
+        notice: { type: 'password' },
+      };
   }
   if (change) {
-    const result = await saveSiteSettings(change.changes, guard.admin.userId);
-    // Redirect after saving, so reloading the page can't save it again
-    // (a second password save would sign everyone out once more).
-    if (result === 'saved') return Astro.redirect(`/admin/settings?saved=${change.saved}`, 303);
+    const result = await saveSiteSettings(change.changes, admin.userId);
+    // A second password save would sign everyone out once more, so finish() redirects.
+    if (result === 'saved') return finish(change.saved, change.notice);
     general.push(
       result === 'missing' ? 'The site settings are missing from the database, so nothing was saved.' : NOT_SAVED,
     );
@@ -87,6 +109,11 @@ if (guard.form && typeof settings === 'object') {
   {message && (
     <div class="notice notice--success" role="status" tabindex="-1" data-focus-on-load>
       <p>{message}</p>
+    </div>
+  )}
+  {emailFailed && (
+    <div class="notice notice--important">
+      <p>The change was saved, but at least one admin couldn't be emailed about it.</p>
     </div>
   )}
   <ErrorSummary errors={errors} general={general} targets={{ maintenance: 'f-maintenance' }} />

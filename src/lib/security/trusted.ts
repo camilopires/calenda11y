@@ -34,28 +34,36 @@ export async function listTrusted(client: SupabaseClient = db()): Promise<string
   }
 }
 
-/** Trusts an address. One that's already trusted counts as saved. False if the database failed (logged). */
-export async function addTrusted(email: string, adminId: string, client: SupabaseClient = db()): Promise<boolean> {
+/** Trusts an address. "already" if it was trusted before, "error" if the database failed (logged). */
+export async function addTrusted(
+  email: string,
+  adminId: string,
+  client: SupabaseClient = db(),
+): Promise<'added' | 'already' | 'error'> {
   try {
-    const { error } = await client
+    const { data, error } = await client
       .from('trusted_emails')
-      .upsert({ email, added_by: adminId }, { onConflict: 'email', ignoreDuplicates: true });
+      .upsert({ email, added_by: adminId }, { onConflict: 'email', ignoreDuplicates: true })
+      .select('created_at');
     if (error) throw new Error(error.message);
-    return true;
+    return data.length ? 'added' : 'already';
   } catch (error) {
     console.error('[trusted] could not add a trusted email:', error);
-    return false;
+    return 'error';
   }
 }
 
-/** Stops trusting an address. False if the database failed (logged). */
-export async function removeTrusted(email: string, client: SupabaseClient = db()): Promise<boolean> {
+/** Stops trusting an address. "absent" if it wasn't trusted, "error" if the database failed (logged). */
+export async function removeTrusted(
+  email: string,
+  client: SupabaseClient = db(),
+): Promise<'removed' | 'absent' | 'error'> {
   try {
-    const { error } = await client.from('trusted_emails').delete().eq('email', email);
+    const { data, error } = await client.from('trusted_emails').delete().eq('email', email).select('created_at');
     if (error) throw new Error(error.message);
-    return true;
+    return data.length ? 'removed' : 'absent';
   } catch (error) {
     console.error('[trusted] could not remove a trusted email:', error);
-    return false;
+    return 'error';
   }
 }

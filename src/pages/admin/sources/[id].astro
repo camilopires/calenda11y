@@ -1,8 +1,10 @@
 ---
+import { isDeepStrictEqual } from 'node:util';
 import AdminLayout from '../../../layouts/AdminLayout.astro';
 import ErrorSummary from '../../../components/ErrorSummary.astro';
 import SourceForm from '../../../components/SourceForm.astro';
 import { requireAdmin, takeDraft } from '../../../lib/admin/auth';
+import { notifySettingChange } from '../../../lib/admin/settingNotices';
 import { describeCounts, getSource, recentRuns } from '../../../lib/admin/sources';
 import { db } from '../../../lib/db';
 import { configToForm, readSourceForm, validateSource } from '../../../lib/imports/sourceForm';
@@ -38,7 +40,18 @@ if (form) {
         'supabase',
         'saving source',
       );
-      return Astro.redirect('/admin/sources?saved=1', 303);
+      const switched = r.enabled !== source.enabled;
+      const same =
+        !switched && r.name === source.name && r.type === source.type && isDeepStrictEqual(r.config, source.config);
+      const told =
+        same ||
+        (await notifySettingChange(guard.admin, {
+          type: 'source',
+          action: !switched ? 'changed' : r.enabled ? 'turned on' : 'turned off',
+          id: source.id,
+          name: r.name,
+        }));
+      return Astro.redirect(`/admin/sources?saved=1${told ? '' : '&email=failed'}`, 303);
     }
   }
 }

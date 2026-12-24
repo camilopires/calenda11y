@@ -28,6 +28,7 @@ if (guard.form && guard.form.get('step') === 'run') {
 
 const sources = await listSources();
 const saved = Astro.url.searchParams.get('saved') === '1';
+const emailFailed = saved && Astro.url.searchParams.get('email') === 'failed';
 const fmt = (iso: string | null) => (iso ? new Date(iso).toUTCString().replace(' GMT', ' UTC') : 'Never');
 ---
 
@@ -46,6 +47,11 @@ const fmt = (iso: string | null) => (iso ? new Date(iso).toUTCString().replace('
   {saved && (
     <div class="notice notice--success" role="status" tabindex="-1" data-focus-on-load>
       <p>Source saved.</p>
+    </div>
+  )}
+  {emailFailed && (
+    <div class="notice notice--important">
+      <p>The change was saved, but at least one admin couldn't be emailed about it.</p>
     </div>
   )}
   {ranMessage && (
