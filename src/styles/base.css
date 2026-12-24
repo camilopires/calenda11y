@@ -908,6 +908,15 @@ details[open] > summary::before {
 
 /* ---------- Pagination ---------- */
 
+.pagination {
+  margin-block-start: var(--space-7);
+}
+
+/* The link under the results, such as "See past events". */
+.results-more {
+  margin-block-start: var(--space-5);
+}
+
 .pagination ul {
   list-style: none;
   padding: 0;
@@ -916,14 +925,16 @@ details[open] > summary::before {
   gap: var(--space-2);
 }
 
-.pagination a,
+/* `[href]` so this beats the general `main li > a:only-child` target size
+   rule, which would make the links taller than the current page. */
+.pagination a[href],
 .pagination [aria-current] {
   display: inline-flex;
   align-items: center;
   justify-content: center;
   min-inline-size: var(--target-min);
   min-block-size: var(--target-min);
-  padding-inline: var(--space-3);
+  padding: 0 var(--space-3);
   border: var(--border-width) solid var(--c-border);
   border-radius: var(--radius);
 }
