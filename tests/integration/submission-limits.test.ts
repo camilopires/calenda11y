@@ -67,9 +67,12 @@ afterAll(async () => {
 });
 
 describe('submission acknowledgements', () => {
-  it('go to one address at most 3 times a day; every event is still saved', async () => {
+  it('stop once an address reaches its daily limit; every event is still saved', async () => {
     const to = `flooded-${tag}@example.test`;
-    for (let i = 0; i < 4; i++) {
+    const ack = LIMITS.submissionAckPerRecipient;
+    // Leave room for one more.
+    for (let i = 1; i < ack.limit; i++) await allow(ack, `submit:${to}`);
+    for (let i = 0; i < 2; i++) {
       const r = await createSubmission(
         record(`${tag} ack ${i}`),
         { email: to, name: '' },
@@ -78,9 +81,9 @@ describe('submission acknowledgements', () => {
       );
       expect(r.status).toBe('created');
     }
-    expect(await outbox('submission_received', to)).toHaveLength(3);
+    expect(await outbox('submission_received', to)).toHaveLength(1);
     const { data } = await db.from('events').select('id').like('title', `${tag} ack %`);
-    expect(data).toHaveLength(4);
+    expect(data).toHaveLength(2);
   });
 });
 

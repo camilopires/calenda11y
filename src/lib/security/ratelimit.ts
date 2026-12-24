@@ -11,8 +11,9 @@ export interface Limit {
 }
 
 export const LIMITS = {
-  submitPerIp: { name: 'submit-ip', limit: 10, windowSeconds: 3600 },
-  submitUnverifiedPerIp: { name: 'submit-unverified-ip', limit: 3, windowSeconds: 3600 },
+  /** Some people add events in batches, or have an agent do it, which may not pass the spam check. */
+  submitPerIp: { name: 'submit-ip', limit: 30, windowSeconds: 3600 },
+  submitUnverifiedPerIp: { name: 'submit-unverified-ip', limit: 20, windowSeconds: 3600 },
   reportPerIp: { name: 'report-ip', limit: 10, windowSeconds: 3600 },
   subscribePerIp: { name: 'subscribe-ip', limit: 10, windowSeconds: 3600 },
   emailPerRecipient: { name: 'email-recipient', limit: 3, windowSeconds: 86_400 },
@@ -22,15 +23,15 @@ export const LIMITS = {
   maintenancePasswordPerIp: { name: 'maintenance-password-ip', limit: 10, windowSeconds: 3600 },
   placeSearchPerIp: { name: 'place-search-ip', limit: 30, windowSeconds: 3600 },
   /** "We've got your event" emails to one address, so the form can't flood an inbox. */
-  submissionAckPerRecipient: { name: 'submit-ack-recipient', limit: 3, windowSeconds: 86_400 },
+  submissionAckPerRecipient: { name: 'submit-ack-recipient', limit: 20, windowSeconds: 86_400 },
   /** "We got your report" emails to one address. A report without one gets no follow-up either. */
-  reportAckPerRecipient: { name: 'report-ack-recipient', limit: 3, windowSeconds: 86_400 },
+  reportAckPerRecipient: { name: 'report-ack-recipient', limit: 20, windowSeconds: 86_400 },
   /**
    * Notices to admins about new submissions and reports, for the whole site.
    * Counts notices (one email to each admin), not emails. Over the limit the
    * event or report is still saved and shows in the admin pages.
    */
-  adminNotifyGlobal: { name: 'admin-notify', limit: 30, windowSeconds: 3600 },
+  adminNotifyGlobal: { name: 'admin-notify', limit: 60, windowSeconds: 3600 },
 } as const satisfies Record<string, Limit>;
 
 /**

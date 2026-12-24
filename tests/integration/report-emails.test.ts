@@ -6,7 +6,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createSubmission } from '../../src/lib/forms/submissions.ts';
 import { createReport, resolveReport } from '../../src/lib/forms/report.ts';
 import { EMPTY_EVENT_FORM, validateEvent } from '../../src/lib/forms/event.ts';
-import { LIMITS } from '../../src/lib/security/ratelimit.ts';
+import { LIMITS, allow } from '../../src/lib/security/ratelimit.ts';
 import { randomToken } from '../../src/lib/security/tokens.ts';
 import { service } from './helpers.ts';
 
@@ -84,12 +84,15 @@ describe('the receipt', () => {
     expect(r.receipt_sent).toBe(false);
   });
 
-  it('goes to one address at most 3 times a day; every report is still saved', async () => {
+  it('stops once an address reaches its daily limit; every report is still saved', async () => {
     const to = `flooded-${tag}@example.test`;
+    const ack = LIMITS.reportAckPerRecipient;
+    // Leave room for one more.
+    for (let i = 1; i < ack.limit; i++) await allow(ack, `report:${to}`);
     const rows = [];
-    for (let i = 0; i < 4; i++) rows.push(await report(to));
-    expect(rows.map((r) => r.receipt_sent)).toEqual([true, true, true, false]);
-    expect(await outbox('report_received', to)).toHaveLength(3);
+    for (let i = 0; i < 2; i++) rows.push(await report(to));
+    expect(rows.map((r) => r.receipt_sent)).toEqual([true, false]);
+    expect(await outbox('report_received', to)).toHaveLength(1);
   });
 });
 

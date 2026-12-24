@@ -12,7 +12,7 @@ test.describe('adding an event', () => {
     const page = await context.newPage();
     await ownIp(page);
     const title = `No JS meetup ${uniq()}`;
-    // Its own address: acknowledgements are limited to 3 a day per address.
+    // Its own address: acknowledgements are limited per address.
     const organiser = `organiser-${uniq()}@example.test`;
     await page.goto('/submit');
     await fillEventForm(page, { title: `${title} typo`, email: organiser });
