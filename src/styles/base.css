@@ -276,7 +276,9 @@ a:focus-visible {
 .site-nav a:visited,
 .site-footer a:visited,
 .breadcrumbs a:visited,
-.pagination a:visited {
+.pagination a:visited,
+.admin-nav a:visited,
+.view-tabs a:visited {
   color: var(--c-link);
 }
 
