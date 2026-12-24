@@ -8,6 +8,7 @@ import type { CaptchaResult } from '../services/captcha.ts';
 import { randomUUID } from 'node:crypto';
 import { LIMITS, allow } from '../security/ratelimit.ts';
 import { randomToken } from '../security/tokens.ts';
+import { isTrusted } from '../security/trusted.ts';
 import { localDates } from './answers.ts';
 import { newSlug, type EventRecord, type SubmitterValues } from './event.ts';
 
@@ -28,15 +29,16 @@ export async function createSubmission(
 ): Promise<SubmissionResult> {
   const id = randomUUID();
   const slug = newSlug(record.title, shortId);
-  const flags = captcha === 'verified' ? [] : ['captcha_unverified'];
+  const trusted = await isTrusted(submitter.email);
+  const flags = trusted || captcha === 'verified' ? [] : ['captcha_unverified'];
   const dates = localDates(record);
   const preview = { ...record, id, slug, local_start_date: dates.start, local_end_date: dates.end };
   const prefix = `submit:${nonce}:`;
 
   // Anyone can type any address, so the acknowledgement and the admin
-  // notices are limited; the event itself is always saved.
-  const ackOk = await allow(LIMITS.submissionAckPerRecipient, `submit:${submitter.email.toLowerCase()}`);
-  const notifyOk = await allow(LIMITS.adminNotifyGlobal, 'admin-notify');
+  // notices are limited, unless admins trust it; the event itself is always saved.
+  const ackOk = trusted || (await allow(LIMITS.submissionAckPerRecipient, `submit:${submitter.email.toLowerCase()}`));
+  const notifyOk = trusted || (await allow(LIMITS.adminNotifyGlobal, 'admin-notify'));
   if (!ackOk) console.info('[submit] acknowledgement limit reached for a recipient; not sending');
   if (!notifyOk) console.warn('[submit] admin notice limit reached; the event is in the queue without an email');
   const admins = notifyOk ? await adminEmails() : [];

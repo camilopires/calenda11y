@@ -12,6 +12,7 @@ The site is built to meet [WCAG 2.2](https://www.w3.org/TR/WCAG22/) at level AAA
 - **Types, topics and calls for speakers.** Filter by type of event and topic, find events with an open call for speakers, and subscribe to a calendar of speaking deadlines.
 - **Near me.** Search within a distance of a town or postcode (miles in the UK and US, km elsewhere).
 - **Adding events.** A public form with a check-your-answers step, plus imports from iCalendar, RSS, Luma, Eventbrite and Meetup. A person checks everything before it's published.
+- **Trusted emails.** Admins can list addresses whose events and reports skip the spam limits (Admin → Settings).
 - **Corrections.** Anyone can suggest a correction to an event. An admin sees each change beside the current details and approves the ones they want.
 - **Sponsorship.** Monthly and yearly tiers and one-off donations through Stripe Checkout. Sponsors appear on the sponsor page once a person approves their profile.
 

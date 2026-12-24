@@ -20,6 +20,7 @@ import {
 import { signPayload, verifyPayload } from '../../lib/forms/signedPayload';
 import { createSubmission } from '../../lib/forms/submissions';
 import { LIMITS as RATE, allow, clientIp } from '../../lib/security/ratelimit';
+import { isTrusted } from '../../lib/security/trusted';
 import { captcha, trustCarried, type CaptchaResult, type CarriedCaptcha } from '../../lib/services/captcha';
 
 interface Draft {
@@ -51,7 +52,9 @@ if (Astro.request.method === 'POST') {
   if (step === 'check') {
     values = readEventForm(form);
     submitter = readSubmitter(form);
-    if (String(form.get('website') ?? '') !== '') {
+    // Never carried between steps, so changing to another address loses it.
+    const trusted = await isTrusted(submitter.email);
+    if (!trusted && String(form.get('website') ?? '') !== '') {
       // The hidden honeypot field was filled in: almost certainly a bot.
       console.warn('[submit] honeypot filled; not saving');
       return Astro.redirect('/submit/done', 303);
@@ -64,7 +67,7 @@ if (Astro.request.method === 'POST') {
 
     if (Object.keys(errors).length === 0 && result.ok) {
       const limit = captchaResult === 'verified' ? RATE.submitPerIp : RATE.submitUnverifiedPerIp;
-      if (!(await allow(limit, ip))) {
+      if (!trusted && !(await allow(limit, ip))) {
         general.push(
           'You have added a lot of events from this connection in the last hour. Wait an hour and try again, or email hello@calenda11y.org.',
         );

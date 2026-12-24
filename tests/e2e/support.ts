@@ -9,9 +9,10 @@ export const service = () =>
   });
 
 /** Gives the page its own client IP, so rate limits don't carry over between tests. */
-export async function ownIp(page: Page): Promise<void> {
+export async function ownIp(page: Page): Promise<string> {
   const ip = `10.${Math.floor(Math.random() * 255)}.${Math.floor(Math.random() * 255)}.${Math.floor(Math.random() * 255)}`;
   await page.setExtraHTTPHeaders({ 'x-test-client-ip': ip });
+  return ip;
 }
 
 export async function ensureUser(email: string): Promise<string> {

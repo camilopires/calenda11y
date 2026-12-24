@@ -22,6 +22,7 @@ import {
 import { signPayload, verifyPayload } from '../../lib/forms/signedPayload';
 import { getEventBySlug } from '../../lib/events/query';
 import { LIMITS, allow, clientIp } from '../../lib/security/ratelimit';
+import { isTrusted } from '../../lib/security/trusted';
 
 const event = await getEventBySlug(Astro.params.slug ?? '');
 if (!event) return Astro.rewrite('/404');
@@ -107,7 +108,10 @@ if (Astro.request.method === 'POST') {
     } else if (checked && !checked.ok) {
       view = 'correct';
       errors = checked.errors;
-    } else if (!(await allow(LIMITS.reportPerIp, clientIp(Astro.request, Astro.clientAddress)))) {
+    } else if (
+      !(await isTrusted(answers.email)) &&
+      !(await allow(LIMITS.reportPerIp, clientIp(Astro.request, Astro.clientAddress)))
+    ) {
       view = 'check';
       general.push('You have sent a lot of reports from this connection in the last hour. Wait an hour and try again.');
     } else {

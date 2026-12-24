@@ -5,6 +5,7 @@ import { queued, sendNow } from '../email/outbox.ts';
 import { reportForAdmins, reportReceived, reportResolved } from '../email/templates.ts';
 import { ServiceError, unwrap } from '../result.ts';
 import { LIMITS, allow } from '../security/ratelimit.ts';
+import { isTrusted } from '../security/trusted.ts';
 import { sectionLabels, type Correction } from './correction.ts';
 import type { FieldErrors } from './errors.ts';
 import { isEmail } from './event.ts';
@@ -53,8 +54,9 @@ export async function createReport(
   const id = randomUUID();
   const reasonText = REPORT_REASONS[v.reason as ReportReason];
   const prefix = `report:${nonce}:`;
-  // Shares the site-wide limit on admin notices with new submissions.
-  const notifyOk = await allow(LIMITS.adminNotifyGlobal, 'admin-notify');
+  // Shares the site-wide limit on admin notices with new submissions. Trusted addresses have no limits.
+  const trusted = await isTrusted(v.email);
+  const notifyOk = trusted || (await allow(LIMITS.adminNotifyGlobal, 'admin-notify'));
   if (!notifyOk) console.warn('[report] admin notice limit reached; the report is saved without an email');
   const emails = (notifyOk ? await adminEmails() : []).map((to) =>
     queued(
@@ -69,8 +71,9 @@ export async function createReport(
       ),
     ),
   );
-  // The address isn't verified, so it gets a few receipts a day at most.
-  const receipt = !!v.email && (await allow(LIMITS.reportAckPerRecipient, `report:${v.email.toLowerCase()}`));
+  // The address isn't verified, so its receipts are limited, unless admins trust it.
+  const receipt =
+    !!v.email && (trusted || (await allow(LIMITS.reportAckPerRecipient, `report:${v.email.toLowerCase()}`)));
   if (v.email && !receipt) console.warn('[report] receipt limit reached for this address; no receipt sent');
   if (receipt) emails.push(queued('report_received', `${prefix}reporter`, v.email, reportReceived(event)));
   const { error } = await db().rpc('create_report', {

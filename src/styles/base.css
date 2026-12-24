@@ -1244,6 +1244,11 @@ input[readonly] {
 
 /* ---------- Admin ---------- */
 
+.trusted-emails span {
+  min-inline-size: 0;
+  overflow-wrap: anywhere;
+}
+
 .admin-bar {
   display: flex;
   flex-wrap: wrap;

@@ -91,8 +91,12 @@ export async function isAdmin(userId: string): Promise<boolean> {
  * Call first in every admin page and endpoint. On POST it also reads the
  * form, since a body can only be read once. Pages whose forms hold typed
  * input pass `keepDraft: true` and restore it with takeDraft() after sign-in.
+ * A function chooses which forms to keep, for pages that also take passwords.
  */
-export async function requireAdmin(ctx: Ctx, options: { keepDraft?: boolean } = {}): Promise<Guard> {
+export async function requireAdmin(
+  ctx: Ctx,
+  options: { keepDraft?: boolean | ((form: FormData) => boolean) } = {},
+): Promise<Guard> {
   const form = ctx.request.method === 'POST' ? await ctx.request.formData() : null;
   const { data, error } = await authClient(ctx).auth.getUser();
   const user = error ? null : data.user;
@@ -102,7 +106,8 @@ export async function requireAdmin(ctx: Ctx, options: { keepDraft?: boolean } = 
     const values = form ? formToValues(form) : null;
     // Anyone can send a POST here, so drafts are capped in size and number.
     const keep =
-      options.keepDraft &&
+      form &&
+      (typeof options.keepDraft === 'function' ? options.keepDraft(form) : options.keepDraft) &&
       values &&
       NEXT.test(ctx.url.pathname) &&
       JSON.stringify(values).length <= MAX_DRAFT_BYTES &&
