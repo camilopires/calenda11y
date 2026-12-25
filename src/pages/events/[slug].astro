@@ -15,6 +15,7 @@ import {
 } from '../../lib/events/model';
 import { getEventBySlug } from '../../lib/events/query';
 import { cfpSentence } from '../../lib/events/cfp';
+import { eventJsonLd, jsonLdScript } from '../../lib/seo/eventJsonLd';
 
 const event = await getEventBySlug(Astro.params.slug ?? '');
 if (!event) return Astro.rewrite('/404');
@@ -24,6 +25,7 @@ const ended = new Date(event.end_instant).getTime() < Date.now();
 const cancelled = event.status === 'cancelled';
 const country = event.country_code ? countryName(event.country_code) : null;
 const cfpText = cfpSentence(event, new Date());
+const structuredData = jsonLdScript(eventJsonLd(event, Astro.site ?? Astro.url.origin));
 ---
 
 <BaseLayout
@@ -34,6 +36,9 @@ const cfpText = cfpSentence(event, new Date());
   }
   canonical={`/events/${event.slug}`}
 >
+  <Fragment slot="head">
+    <script type="application/ld+json" is:inline set:html={structuredData} />
+  </Fragment>
   <article aria-labelledby="event-title">
     <div class="page-head">
       <h1 id="event-title" lang={event.lang}>

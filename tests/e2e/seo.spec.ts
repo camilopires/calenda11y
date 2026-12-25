@@ -68,6 +68,36 @@ test.describe('search engines', () => {
     }
   });
 
+  test('event pages describe the event for search engines in the head', async ({ page }) => {
+    await page.goto('/events/lisbon-inclusive-design-meetup');
+    const scripts = await page
+      .locator('script[type="application/ld+json"]')
+      .evaluateAll((els) =>
+        els.map((el) => ({ inHead: el.parentElement?.localName === 'head', text: el.textContent ?? '' })),
+      );
+    expect(scripts).toHaveLength(1);
+    expect(scripts[0]!.inHead).toBe(true);
+    const data = JSON.parse(scripts[0]!.text) as Record<string, unknown>;
+    expect(data['@context']).toBe('https://schema.org');
+    expect(data['@type']).toBe('Event');
+    expect(data.name).toBe(
+      await page
+        .locator('h1')
+        .textContent()
+        .then((t) => t?.trim()),
+    );
+    expect(data.url).toBe(await page.locator('link[rel="canonical"]').getAttribute('href'));
+    expect(typeof data.startDate).toBe('string');
+    expect(typeof data.endDate).toBe('string');
+    expect(data.location).toBeTruthy();
+  });
+
+  test("other pages don't claim to be an event", async ({ request }) => {
+    for (const path of ['/', '/calendar', '/about']) {
+      expect(await (await request.get(path)).text(), path).not.toContain('application/ld+json');
+    }
+  });
+
   test('the "sent for review" confirmation page is kept out of search results', async ({ request }) => {
     const html = await (await request.get('/submit/done')).text();
     expect(html).toContain('<meta name="robots" content="noindex">');

@@ -74,6 +74,7 @@ const sponsorNames = await footerSponsors();
     <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
     <link rel="alternate" type="text/calendar" title="All calenda11y events (iCalendar)" href="/feeds/all.ics" />
     <link rel="alternate" type="application/rss+xml" title="calenda11y events (RSS)" href="/feeds/events.rss" />
+    <slot name="head" />
   </head>
   <body>
     <a class="skip-link" href="#main">
