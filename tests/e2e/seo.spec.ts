@@ -68,6 +68,22 @@ test.describe('search engines', () => {
     }
   });
 
+  test('filtered, paged and other-month lists are kept out of search results, so the topic and country pages rank instead', async ({
+    request,
+  }) => {
+    for (const path of ['/?when=past', '/?topic=assistive-technology', '/?page=2', '/calendar?month=2030-01']) {
+      const res = await request.get(path);
+      expect(res.status(), path).toBe(200);
+      expect(await res.text(), path).toContain('<meta name="robots" content="noindex">');
+    }
+  });
+
+  test('the display settings page is kept out of search results', async ({ request }) => {
+    const res = await request.get('/settings');
+    expect(res.status()).toBe(200);
+    expect(await res.text()).toContain('<meta name="robots" content="noindex">');
+  });
+
   test('event pages describe the event for search engines in the head', async ({ page }) => {
     await page.goto('/events/lisbon-inclusive-design-meetup');
     const scripts = await page
