@@ -22,6 +22,8 @@ const server = (port: number, sponsorship: 'open' | 'soon') => ({
   env: {
     APP_ENV: 'test',
     SPONSORSHIP: sponsorship,
+    // Visits are counted on the second server only (analytics-on.spec.ts).
+    WEB_ANALYTICS: sponsorship === 'soon' ? 'on' : 'off',
     HOST: '127.0.0.1',
     PORT: String(port),
     SITE_URL: `http://127.0.0.1:${port}`,
@@ -51,13 +53,14 @@ export default defineConfig({
   projects: [
     {
       name: 'chromium',
-      testIgnore: /sponsorship-soon\.spec\.ts/,
+      testIgnore: /(sponsorship-soon|analytics-on)\.spec\.ts/,
       use: { ...devices['Desktop Chrome'], deviceScaleFactor: 1 },
     },
     {
-      // The same build with sponsorship switched off ("coming soon").
+      // The same build with sponsorship switched off ("coming soon") and
+      // visit counting switched on.
       name: 'sponsorship-soon',
-      testMatch: /sponsorship-soon\.spec\.ts/,
+      testMatch: /(sponsorship-soon|analytics-on)\.spec\.ts/,
       use: { ...devices['Desktop Chrome'], deviceScaleFactor: 1, baseURL: `http://127.0.0.1:${SOON_PORT}` },
     },
   ],

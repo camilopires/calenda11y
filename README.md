@@ -103,12 +103,15 @@ Use **Vercel Pro**: the free Hobby plan is for non-commercial use only, and this
 | `SUPABASE_URL`, `SUPABASE_ANON_KEY`, `SUPABASE_SERVICE_ROLE_KEY` | Supabase project settings → API                       |
 | `APP_SECRET`, `CRON_SECRET`                                      | `openssl rand -base64 48`, a different value for each |
 | `SPONSORSHIP`                                                    | `soon` (the default) or `open`                        |
+| `WEB_ANALYTICS`                                                  | `on` (the default) or `off`                           |
 | `STRIPE_SECRET_KEY`, `STRIPE_WEBHOOK_SECRET`                     | Stripe dashboard, only when `SPONSORSHIP=open`        |
 | `RESEND_API_KEY`, `RESEND_WEBHOOK_SECRET`, `EMAIL_FROM`          | Resend dashboard                                      |
 | `TURNSTILE_SITE_KEY`, `TURNSTILE_SECRET_KEY`                     | Cloudflare Turnstile (managed mode)                   |
 | `LUMA_API_KEY`, `MEETUP_CLIENT_ID`, `MEETUP_CLIENT_SECRET`       | Optional, for those imports                           |
 
-After deploying, run the smoke checks against the deployment: `SMOKE_URL=https://calenda11y.org pnpm test:smoke`. Add `SMOKE_SPONSORSHIP=open` once sponsorship is open.
+To count visits, open **Analytics** in the Vercel project and enable Web Analytics, then deploy: it only starts with the next deploy. Page addresses are sent without anything after the `?`, and admin pages aren't counted (`src/lib/analytics.ts`).
+
+After deploying, run the smoke checks against the deployment: `SMOKE_URL=https://calenda11y.org pnpm test:smoke`. Add `SMOKE_SPONSORSHIP=open` once sponsorship is open, and `SMOKE_WEB_ANALYTICS=off` if visits aren't counted.
 
 ### Import sources
 

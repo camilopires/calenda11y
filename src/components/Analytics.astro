@@ -1,0 +1,12 @@
+---
+// Counts visits with Vercel Web Analytics. The package's own Astro component
+// isn't used: it takes beforeSend from an inline global, and would send full
+// addresses, private link tokens included, if that were ever missing.
+---
+
+<script>
+  import { inject } from '@vercel/analytics';
+  import { withoutQuery } from '../lib/analytics';
+
+  inject({ mode: 'production', beforeSend: withoutQuery });
+</script>

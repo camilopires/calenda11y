@@ -35,6 +35,20 @@ test.describe('foundation', () => {
     await expect(page.getByRole('heading', { name: 'If you sponsor calenda11y' })).toBeVisible();
   });
 
+  test('the privacy page says how visits are counted', async ({ page }) => {
+    await page.goto('/privacy');
+    const main = page.locator('main');
+    await expect(main).toContainText('We count visits with Vercel Web Analytics');
+    await expect(main).not.toContainText("don't use analytics");
+  });
+
+  test('visits are not counted unless WEB_ANALYTICS is on', async ({ page }) => {
+    const scripts: string[] = [];
+    page.on('request', (r) => r.url().includes('/_vercel/') && scripts.push(r.url()));
+    await page.goto('/about', { waitUntil: 'networkidle' });
+    expect(scripts).toEqual([]);
+  });
+
   test('styleguide and settings are valid HTML', async ({ page }) => {
     await expectValidHtml(page, '/styleguide?errors=1');
     await expectValidHtml(page, '/settings');

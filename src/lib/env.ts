@@ -36,6 +36,8 @@ const productionSchema = z
     // Sponsorship stays "coming soon" unless turned on, so a deploy can't take
     // payments by accident. The Stripe keys are only needed once it's open.
     SPONSORSHIP: z.enum(['open', 'soon']).default('soon'),
+    // Vercel Web Analytics (src/lib/analytics.ts).
+    WEB_ANALYTICS: z.enum(['on', 'off']).default('on'),
     STRIPE_SECRET_KEY: z.string().startsWith('sk_').optional(),
     STRIPE_WEBHOOK_SECRET: z.string().startsWith('whsec_').optional(),
     RESEND_API_KEY: z.string().startsWith('re_'),
@@ -61,6 +63,8 @@ const productionSchema = z
 const localSchema = z.object({
   APP_ENV: z.enum(['development', 'test']).default('development'),
   SPONSORSHIP: z.enum(['open', 'soon']).default('open'),
+  // Vercel's script only exists on Vercel, so there's nothing to load locally.
+  WEB_ANALYTICS: z.enum(['on', 'off']).default('off'),
   SITE_URL: z.url().default('http://localhost:4321'),
   SUPABASE_URL: z.url().default(LOCAL_SUPABASE_URL),
   SUPABASE_ANON_KEY: z.string().optional(),
@@ -137,6 +141,11 @@ export function requireEnv<K extends keyof Env>(key: K, hint: string): NonNullab
 /** Whether the site takes sponsorship payments (SPONSORSHIP=open). */
 export function sponsorshipOpen(): boolean {
   return env().SPONSORSHIP === 'open';
+}
+
+/** Whether visits are counted with Vercel Web Analytics (WEB_ANALYTICS=on). */
+export function webAnalyticsOn(): boolean {
+  return env().WEB_ANALYTICS === 'on';
 }
 
 /** Only for tests. */

@@ -19,8 +19,23 @@ const open = sponsorshipOpen();
     </p>
     <h2>If you just look at events</h2>
     <p>
-      We don't use analytics, tracking or adverts. We set one cookie only if you change your{' '}
-      <a href="/settings">display settings</a>, so the site remembers them.
+      We count visits with Vercel Web Analytics, so we know which pages people use. It doesn't use cookies, and it
+      doesn't tell us who you are. For each visit it records:
+    </p>
+    <ul>
+      <li>the page you visit, and when</li>
+      <li>the website you came from</li>
+      <li>your rough location, such as your city</li>
+      <li>your browser, operating system and type of device.</li>
+    </ul>
+    <p>
+      To avoid counting you twice, Vercel makes a code from the details your browser sends. It deletes the code after 24
+      hours. We leave out what you search for and the filters you choose.
+    </p>
+    <p>We don't use adverts, and we don't follow you on other websites.</p>
+    <p>
+      We set a cookie if you change your <a href="/settings">display settings</a>, so the site remembers them. We also
+      set one if you use a password to see the site while it's down for maintenance.
     </p>
     <h2>If you add an event</h2>
     <p>
@@ -69,7 +84,7 @@ const open = sponsorshipOpen();
     </p>
     <h2>Services we use</h2>
     <ul>
-      <li>Vercel hosts the website.</li>
+      <li>Vercel hosts the website and counts visits.</li>
       <li>Supabase stores the data.</li>
       <li>Resend sends emails.</li>
       {open && <li>Stripe takes sponsorship payments.</li>}

@@ -23,6 +23,9 @@ importers:
       '@supabase/supabase-js':
         specifier: 2.119.2
         version: 2.119.2
+      '@vercel/analytics':
+        specifier: 2.0.1
+        version: 2.0.1
       astro:
         specifier: 7.4.13
         version: 7.4.13(@types/node@26.6.10)(@vercel/functions@3.11.4)(yaml@2.9.1)

@@ -29,6 +29,15 @@ test.describe('deployment smoke checks', () => {
     expect((await request.get('/admin/login')).headers()['cache-control']).toBe('private, no-store');
   });
 
+  // Fails until Web Analytics is enabled in the Vercel project and the site is
+  // deployed again. Set SMOKE_WEB_ANALYTICS=off if WEB_ANALYTICS=off.
+  test('Vercel Web Analytics is switched on', async ({ request }) => {
+    test.skip(process.env.SMOKE_WEB_ANALYTICS === 'off', 'WEB_ANALYTICS=off');
+    const res = await request.get('/_vercel/insights/script.js');
+    expect(res.status()).toBe(200);
+    expect(res.headers()['content-type']).toContain('javascript');
+  });
+
   test('test-only pages do not exist', async ({ request }) => {
     expect((await request.get('/styleguide')).status()).toBe(404);
     expect((await request.get('/sponsor/test-checkout?session=x')).status()).toBe(404);

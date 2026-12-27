@@ -38,6 +38,13 @@ describe('parseEnv', () => {
     }
   });
 
+  it('counts visits in production only, unless told otherwise', () => {
+    expect(parseEnv({}).WEB_ANALYTICS).toBe('off');
+    expect(parseEnv(PRODUCTION).WEB_ANALYTICS).toBe('on');
+    expect(parseEnv({ ...PRODUCTION, WEB_ANALYTICS: 'off' }).WEB_ANALYTICS).toBe('off');
+    expect(() => parseEnv({ WEB_ANALYTICS: 'yes' })).toThrow(/WEB_ANALYTICS/);
+  });
+
   it('rejects short secrets', () => {
     expect(() => parseEnv({ APP_SECRET: 'short' })).toThrow(/APP_SECRET/);
   });

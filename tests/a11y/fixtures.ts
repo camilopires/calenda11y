@@ -53,6 +53,11 @@ export const test = base.extend<{ page: Page }>({
       if (msg.type() === 'error' && /Content Security Policy|Refused to/i.test(text)) problems.push(`CSP: ${text}`);
     });
     page.on('pageerror', (err) => problems.push(`JS error: ${err.message}`));
+    // Vercel's analytics script only exists on Vercel; without this, the
+    // server with WEB_ANALYTICS=on would log an error on every page.
+    await page.route('**/_vercel/insights/script.js', (route) =>
+      route.fulfill({ contentType: 'text/javascript', body: '' }),
+    );
     await use(page);
     expect(problems, 'CSP violations or page errors').toEqual([]);
   },
