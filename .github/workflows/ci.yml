@@ -98,6 +98,23 @@ jobs:
           path: playwright-report/
           retention-days: 7
 
+  # One result for all the database tests. Vercel requires a check with exactly
+  # this name before a deploy goes live, so keep the name if the jobs above
+  # change: without it, every deploy waits for ever. It runs even when a test
+  # job fails, because a skipped job counts as passing.
+  integration-and-e2e:
+    if: always()
+    needs: [integration, e2e]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check every test job passed
+        env:
+          INTEGRATION: ${{ needs.integration.result }}
+          E2E: ${{ needs.e2e.result }}
+        run: |
+          echo "integration: $INTEGRATION, e2e: $E2E"
+          [ "$INTEGRATION" = success ] && [ "$E2E" = success ]
+
   # Applies new migrations to the live database once every test has passed.
   # Needs SUPABASE_ACCESS_TOKEN and SUPABASE_DB_PASSWORD in the "production"
   # environment. Make this job a Vercel deployment check, so new code never
