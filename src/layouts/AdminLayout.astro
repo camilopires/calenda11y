@@ -55,7 +55,7 @@ const nav = [
           <li>
             <a href={n.href} aria-current={n.key === current ? 'page' : undefined}>
               {n.label}
-              {'waiting' in n && !!n.waiting && (
+              {'waiting' in n && n.waiting !== null && (
                 <>
                   {' '}
                   ({n.waiting})<span class="visually-hidden"> waiting</span>

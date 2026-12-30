@@ -27,12 +27,11 @@ async function submitEvent(page: Page, title: string): Promise<string> {
   return data!.id as string;
 }
 
-/** The number beside a link in the admin menu; 0 when there isn't one. */
+/** The number beside a link in the admin menu. */
 async function navCount(page: Page, label: string): Promise<number> {
   const link = page.getByRole('navigation', { name: 'Admin' }).getByRole('link', { name: label });
-  // A failed count also leaves the number out.
-  await expect(page.getByText('a number is missing from the admin menu')).toHaveCount(0);
-  return Number(/\((\d+)\)/.exec(await link.innerText())?.[1] ?? 0);
+  await expect(link).toContainText(/\(\d+\)/);
+  return Number(/\((\d+)\)/.exec(await link.innerText())![1]);
 }
 
 test.describe('admin', () => {
@@ -267,7 +266,7 @@ test.describe('admin', () => {
     expect(data!.status).toBe('pending');
   });
 
-  test('the menu says how many reports are open, and no number when none are', async ({ page }) => {
+  test('the menu says how many reports are open, even when none are', async ({ page }) => {
     const db = service();
     const event_id = await insertPendingEvent(`Reported ${uniq()}`);
     // Other tests leave open reports behind: close them for now, so this one is the only one.
@@ -294,7 +293,7 @@ test.describe('admin', () => {
       await expectNoAxeViolations(page, 'admin menu with numbers');
       await page.getByRole('button', { name: 'Mark as dealt with' }).click();
       await expect(page.getByText('Report marked as dealt with.')).toBeVisible();
-      await expect(link).toHaveAccessibleName('Reports');
+      await expect(link).toHaveAccessibleName('Reports (0) waiting');
     } finally {
       await setOthers(null);
     }
