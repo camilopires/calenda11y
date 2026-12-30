@@ -1,6 +1,7 @@
 ---
 import BaseLayout, { type Crumb } from './BaseLayout.astro';
 import { problems } from '../lib/admin/health';
+import { outstanding } from '../lib/admin/outstanding';
 import type { Admin } from '../lib/admin/auth';
 
 interface Props {
@@ -15,10 +16,21 @@ interface Props {
 }
 const { title, admin, breadcrumbs = [], current, isRoot = false, hasErrors = false } = Astro.props;
 const crumbs = isRoot ? [] : [{ href: '/admin', label: 'Admin' }, ...breadcrumbs];
-const issues = await problems();
+const [found, waiting] = await Promise.all([problems(), outstanding()]);
+const issues =
+  waiting.queue === null || waiting.reports === null
+    ? [
+        ...found,
+        {
+          message: 'We could not count everything that is waiting, so a number is missing from the admin menu.',
+          href: Astro.url.pathname + Astro.url.search,
+          linkText: 'Reload this page',
+        },
+      ]
+    : found;
 const nav = [
-  { key: 'queue', href: '/admin', label: 'Review queue' },
-  { key: 'reports', href: '/admin/reports', label: 'Reports' },
+  { key: 'queue', href: '/admin', label: 'Review queue', waiting: waiting.queue },
+  { key: 'reports', href: '/admin/reports', label: 'Reports', waiting: waiting.reports },
   { key: 'sources', href: '/admin/sources', label: 'Import sources' },
   { key: 'jobs', href: '/admin/jobs', label: 'Scheduled jobs' },
   { key: 'emails', href: '/admin/email-outbox', label: 'Emails' },
@@ -43,6 +55,12 @@ const nav = [
           <li>
             <a href={n.href} aria-current={n.key === current ? 'page' : undefined}>
               {n.label}
+              {'waiting' in n && !!n.waiting && (
+                <>
+                  {' '}
+                  ({n.waiting})<span class="visually-hidden"> waiting</span>
+                </>
+              )}
             </a>
           </li>
         ))}

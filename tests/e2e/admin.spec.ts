@@ -27,6 +27,14 @@ async function submitEvent(page: Page, title: string): Promise<string> {
   return data!.id as string;
 }
 
+/** The number beside a link in the admin menu; 0 when there isn't one. */
+async function navCount(page: Page, label: string): Promise<number> {
+  const link = page.getByRole('navigation', { name: 'Admin' }).getByRole('link', { name: label });
+  // A failed count also leaves the number out.
+  await expect(page.getByText('a number is missing from the admin menu')).toHaveCount(0);
+  return Number(/\((\d+)\)/.exec(await link.innerText())?.[1] ?? 0);
+}
+
 test.describe('admin', () => {
   test.beforeEach(async ({ page }) => {
     await ownIp(page);
@@ -72,8 +80,11 @@ test.describe('admin', () => {
     await page.getByRole('link', { name: title }).click();
     await expect(page).toHaveURL(new RegExp(`/admin/events/${id}$`));
     await expectNoAxeViolations(page, 'admin event');
+    const waiting = await navCount(page, 'Review queue');
+    expect(waiting).toBeGreaterThan(0);
     await page.getByRole('button', { name: 'Publish' }).click();
     await expect(page.getByText('Event published.')).toBeVisible();
+    expect(await navCount(page, 'Review queue')).toBe(waiting - 1);
 
     const { data } = await service().from('events').select('slug, status').eq('id', id).single();
     expect(data!.status).toBe('approved');
@@ -254,6 +265,39 @@ test.describe('admin', () => {
     await expect(page.getByText('Event taken off the site.')).toBeVisible();
     const { data } = await service().from('events').select('status').eq('id', id).single();
     expect(data!.status).toBe('pending');
+  });
+
+  test('the menu says how many reports are open, and no number when none are', async ({ page }) => {
+    const db = service();
+    const event_id = await insertPendingEvent(`Reported ${uniq()}`);
+    // Other tests leave open reports behind: close them for now, so this one is the only one.
+    // A closed correction must have an outcome; any other report can't have one.
+    const { data: others, error: listing } = await db
+      .from('event_reports')
+      .select('id, correction')
+      .is('resolved_at', null);
+    if (listing) throw listing;
+    const setOthers = async (resolved_at: string | null) => {
+      for (const { id, correction } of others) {
+        const outcome = resolved_at && correction !== null ? 'declined' : null;
+        const { error } = await db.from('event_reports').update({ resolved_at, outcome }).eq('id', id);
+        if (error) throw error;
+      }
+    };
+    try {
+      await setOthers(new Date().toISOString());
+      const { error } = await db.from('event_reports').insert({ event_id, reason: 'wrong_details' });
+      if (error) throw error;
+      await signIn(page, await ensureAdmin(), '/admin/reports');
+      const link = page.getByRole('navigation', { name: 'Admin' }).getByRole('link', { name: 'Reports' });
+      await expect(link).toHaveAccessibleName('Reports (1) waiting');
+      await expectNoAxeViolations(page, 'admin menu with numbers');
+      await page.getByRole('button', { name: 'Mark as dealt with' }).click();
+      await expect(page.getByText('Report marked as dealt with.')).toBeVisible();
+      await expect(link).toHaveAccessibleName('Reports');
+    } finally {
+      await setOthers(null);
+    }
   });
 
   test('admin pages pass axe', async ({ page }) => {
